@@ -1,0 +1,104 @@
+// Prisma schema para Control-MagIA
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  user
+  admin
+}
+
+enum BoardType {
+  ESP32
+  Arduino
+  STM32
+}
+
+enum ChatMode {
+  tutor
+  agent
+}
+
+model User {
+  id            String         @id @default(uuid())
+  supabaseId    String?        @unique
+  email         String         @unique
+  passwordHash  String?
+  name          String?
+  role          Role           @default(user)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  projects      Project[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  chatMessages  ChatMessage[]
+}
+
+model Project {
+  id            String        @id @default(uuid())
+  name          String
+  description   String?
+  boardType     BoardType     @default(ESP32)
+  blocksData    Json?
+  schematicData Json?
+  codeData      String?       @db.Text
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatMessages  ChatMessage[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+}
+
+model Plan {
+  id              String         @id @default(uuid())
+  name            String         @unique // Free, Premium, Educativo
+  stripePriceId   String?
+  price           Float          @default(0.0)
+  features        Json?
+  subscriptions   Subscription[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+}
+
+model Subscription {
+  id                   String    @id @default(uuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId               String
+  plan                 Plan      @relation(fields: [planId], references: [id])
+  stripeSubscriptionId String?
+  status               String    @default("active")
+  currentPeriodEnd     DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+}
+
+model Payment {
+  id                    String   @id @default(uuid())
+  userId                String
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount                Float
+  currency              String   @default("USD")
+  stripePaymentIntentId String?
+  status                String   @default("completed")
+  createdAt             DateTime @default(now())
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role      String   // "user" | "assistant"
+  mode      ChatMode @default(tutor)
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+}
