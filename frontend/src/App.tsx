@@ -1,22 +1,209 @@
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import LoginForm from './components/LoginForm';
-import Dashboard from './Dashboard';
+import { Box, CircularProgress, Typography } from '@mui/material';
+import { ThemeContextProvider } from './context/ThemeContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { IdeWorkspaceProvider } from './context/IdeWorkspaceContext';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { Logo } from './components/Logo';
 
-function App() {
-  const handleLoginSuccess = (token: string) => {
-    console.log('¡Login exitoso! Token recibido:', token);
-    window.location.href = '/dashboard';
-  };
+// Code splitting / Lazy loading para optimización de carga (Fase 11)
+const LandingPage = lazy(() =>
+  import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })),
+);
+const CoursesHubPage = lazy(() =>
+  import('./pages/CoursesHubPage').then((m) => ({ default: m.CoursesHubPage })),
+);
+const LessonPlayerPage = lazy(() =>
+  import('./pages/LessonPlayerPage').then((m) => ({ default: m.LessonPlayerPage })),
+);
+const MaterialsFinderPage = lazy(() =>
+  import('./pages/MaterialsFinderPage').then((m) => ({ default: m.MaterialsFinderPage })),
+);
+const LibraryPage = lazy(() =>
+  import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage })),
+);
+const PricingPage = lazy(() =>
+  import('./pages/PricingPage').then((m) => ({ default: m.PricingPage })),
+);
+const Login = lazy(() => import('./pages/Login').then((m) => ({ default: m.Login })));
+const Register = lazy(() => import('./pages/Register').then((m) => ({ default: m.Register })));
+const ForgotPassword = lazy(() =>
+  import('./pages/ForgotPassword').then((m) => ({ default: m.ForgotPassword })),
+);
+const HomeDashboard = lazy(() =>
+  import('./pages/HomeDashboard').then((m) => ({ default: m.HomeDashboard })),
+);
+const MyProjects = lazy(() =>
+  import('./pages/MyProjects').then((m) => ({ default: m.MyProjects })),
+);
+const BlocksEditorPage = lazy(() =>
+  import('./pages/BlocksEditorPage').then((m) => ({ default: m.BlocksEditorPage })),
+);
+const SchematicsEditorPage = lazy(() =>
+  import('./pages/SchematicsEditorPage').then((m) => ({ default: m.SchematicsEditorPage })),
+);
+const SimulatorPage = lazy(() =>
+  import('./pages/SimulatorPage').then((m) => ({ default: m.SimulatorPage })),
+);
+const HardwareConnectPage = lazy(() =>
+  import('./pages/HardwareConnectPage').then((m) => ({ default: m.HardwareConnectPage })),
+);
+const ChatIaPage = lazy(() =>
+  import('./pages/ChatIaPage').then((m) => ({ default: m.ChatIaPage })),
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
+);
+const AdminDashboard = lazy(() =>
+  import('./pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
+);
 
+const PageLoader: React.FC = () => (
+  <Box
+    sx={{
+      minHeight: '100vh',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'transparent',
+      gap: 2,
+    }}
+  >
+    <Logo size="medium" />
+    <CircularProgress color="primary" />
+    <Typography variant="body2" color="text.secondary">
+      Cargando módulo de MagIA-Control...
+    </Typography>
+  </Box>
+);
+
+const PublicOnlyRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
+  const { isAuthenticated, loading } = useAuth();
+  if (!loading && isAuthenticated) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
+};
+
+export const App: React.FC = () => {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<LoginForm onSuccess={handleLoginSuccess} />} />
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="*" element={<Navigate to="/" />} />
-      </Routes>
-    </BrowserRouter>
+    <ThemeContextProvider>
+      <AuthProvider>
+        <IdeWorkspaceProvider>
+          <BrowserRouter>
+            <Suspense fallback={<PageLoader />}>
+            <Routes>
+              {/* Portal Público Dual (Cursos Didácticos / Desarrollo de Proyectos) */}
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/cursos" element={<CoursesHubPage />} />
+              <Route path="/cursos/:courseId/leccion/:lessonId" element={<LessonPlayerPage />} />
+              <Route path="/biblioteca" element={<LibraryPage />} />
+              <Route path="/materiales" element={<MaterialsFinderPage />} />
+              <Route path="/pricing" element={<PricingPage />} />
+
+              {/* Autenticación */}
+              <Route
+                path="/login"
+                element={
+                  <PublicOnlyRoute>
+                    <Login />
+                  </PublicOnlyRoute>
+                }
+              />
+              <Route
+                path="/register"
+                element={
+                  <PublicOnlyRoute>
+                    <Register />
+                  </PublicOnlyRoute>
+                }
+              />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+
+              {/* Plataforma de Desarrollo de Proyectos (Protegida) */}
+              <Route
+                path="/dashboard"
+                element={
+                  <ProtectedRoute>
+                    <HomeDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/projects"
+                element={
+                  <ProtectedRoute>
+                    <MyProjects />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/blocks"
+                element={
+                  <ProtectedRoute>
+                    <BlocksEditorPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/schematics"
+                element={
+                  <ProtectedRoute>
+                    <SchematicsEditorPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/simulator"
+                element={
+                  <ProtectedRoute>
+                    <SimulatorPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/hardware"
+                element={
+                  <ProtectedRoute>
+                    <HardwareConnectPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/chat-ia"
+                element={
+                  <ProtectedRoute>
+                    <ChatIaPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <ProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute requireAdmin={true}>
+                    <AdminDashboard />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+            </Suspense>
+          </BrowserRouter>
+        </IdeWorkspaceProvider>
+      </AuthProvider>
+    </ThemeContextProvider>
   );
-}
+};
 
 export default App;

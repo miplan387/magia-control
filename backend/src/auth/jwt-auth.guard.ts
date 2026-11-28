@@ -4,13 +4,22 @@ import {
   ExecutionContext,
   UnauthorizedException,
 } from '@nestjs/common';
-import { SupabaseService } from '../lib/supabase.service';
+import { ConfigService } from '@nestjs/config';
+import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../prisma/prisma.service';
+
+const DEFAULT_DEV_JWT_SECRET = 'magia-control-local-dev-secret-change-in-prod';
+
+interface JwtPayload {
+  sub?: string;
+  email?: string;
+  role?: string;
+}
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
-    private readonly supabaseService: SupabaseService,
+    private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -23,50 +32,37 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     const token = authHeader.split(' ')[1];
+    const secret =
+      this.configService.get<string>('JWT_SECRET') || DEFAULT_DEV_JWT_SECRET;
 
     try {
-      // Validar el token JWT con Supabase Client
-      const { data, error } = await this.supabaseService.client.auth.getUser(token);
+      const decoded = jwt.verify(token, secret) as JwtPayload;
 
-      if (error || !data.user) {
-        throw new UnauthorizedException('Token inválido o expirado');
+      if (!decoded || (!decoded.sub && !decoded.email)) {
+        throw new UnauthorizedException('Token inválido');
       }
 
-      const sbUser = data.user;
-
-      // Obtener o sincronizar el usuario en la base de datos PostgreSQL mediante Prisma
-      let user = await this.prisma.user.findFirst({
+      const user = await this.prisma.user.findFirst({
         where: {
           OR: [
-            { supabaseId: sbUser.id },
-            { email: sbUser.email },
+            ...(decoded.sub ? [{ id: decoded.sub }] : []),
+            ...(decoded.email ? [{ email: decoded.email }] : []),
           ],
         },
       });
-
-      if (!user && sbUser.email) {
-        user = await this.prisma.user.create({
-          data: {
-            supabaseId: sbUser.id,
-            email: sbUser.email,
-            name: sbUser.user_metadata?.full_name || sbUser.user_metadata?.name || sbUser.email.split('@')[0],
-            role: 'user',
-          },
-        });
-      }
 
       if (!user) {
         throw new UnauthorizedException('Usuario no encontrado en la base de datos');
       }
 
-      // Adjuntar el objeto usuario autenticado a la petición HTTP
-      request.user = user;
+      const { passwordHash: _removed, ...safeUser } = user;
+      request.user = safeUser;
       return true;
     } catch (err) {
       if (err instanceof UnauthorizedException) {
         throw err;
       }
-      throw new UnauthorizedException('Error al validar la sesión del usuario');
+      throw new UnauthorizedException('Token inválido o expirado');
     }
   }
 }

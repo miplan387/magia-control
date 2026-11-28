@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Control-MagIA Puente Hardware Legado (LPT)",
+  "version": "1.0.0",
+  "description": "Conecta la plataforma web Control-MagIA con tu App Host local para controlar el puerto paralelo LPT (0x378 / 0x278).",
+  "permissions": ["storage"],
+  "host_permissions": ["http://localhost:3000/*", "https://*.control-magia.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Control-MagIA Puente LPT"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost:5173/*", "https://*.control-magia.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

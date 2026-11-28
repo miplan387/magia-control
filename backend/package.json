@@ -14,7 +14,9 @@
     "start:prod": "node dist/main",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
-    "prisma:migrate": "prisma migrate dev"
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:seed": "npx ts-node prisma/seed.ts",
+    "test": "node --test test/critical-flows.test.js"
   },
   "dependencies": {
     "@nestjs/common": "^10.3.0",
@@ -22,10 +24,12 @@
     "@nestjs/core": "^10.3.0",
     "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^10.3.0",
+    "@nestjs/throttler": "^6.8.0",
     "@prisma/client": "^5.9.0",
     "@supabase/supabase-js": "^2.109.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "passport": "^0.7.0",
     "reflect-metadata": "^0.2.1",

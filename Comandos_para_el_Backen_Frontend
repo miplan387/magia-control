@@ -1,0 +1,21 @@
+--------------------------------------------------------------------------------
+1. Levantar la base de datos PostgreSQL (Terminal 1).
+
+cd "/home/xrafa387/Documentos/Mis Proyectos/Magia-Control"
+docker compose up -d
+--------------------------------------------------------------------------------
+
+2. Actualizar tablas en la BD, cargar cursos y arrancar el Backend (Terminal 1):
+
+cd "/home/xrafa387/Documentos/Mis Proyectos/Magia-Control/backend"
+npm run prisma:push
+npm run prisma:seed
+npm run start:dev
+--------------------------------------------------------------------------------
+
+3. Arrancar el Frontend Web (Terminal 2)
+cd "/home/xrafa387/Documentos/Mis Proyectos/Magia-Control/frontend"
+npm run dev
+--------------------------------------------------------------------------------
+
+

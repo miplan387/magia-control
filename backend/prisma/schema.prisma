@@ -1,4 +1,4 @@
-// Prisma schema para Control-MagIA
+// Prisma schema para MagIA-Control (Hardened + Catálogo en BD + Índices)
 
 generator client {
   provider = "prisma-client-js"
@@ -26,19 +26,28 @@ enum ChatMode {
 }
 
 model User {
-  id            String         @id @default(uuid())
-  supabaseId    String?        @unique
-  email         String         @unique
-  passwordHash  String?
-  name          String?
-  role          Role           @default(user)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id                String             @id @default(uuid())
+  supabaseId        String?            @unique
+  email             String             @unique
+  passwordHash      String?
+  name              String?
+  role              Role               @default(user)
+  organizationId    String?
+  organization      Organization?      @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  classroomCode     String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
 
-  projects      Project[]
-  subscriptions Subscription[]
-  payments      Payment[]
-  chatMessages  ChatMessage[]
+  projects          Project[]
+  subscriptions     Subscription[]
+  payments          Payment[]
+  chatMessages      ChatMessage[]
+  diagnosticProfile DiagnosticProfile?
+  studentProfile    StudentProfile?
+  courseProgress    CourseProgress[]
+
+  @@index([organizationId])
+  @@index([classroomCode])
 }
 
 model Project {
@@ -46,6 +55,7 @@ model Project {
   name          String
   description   String?
   boardType     BoardType     @default(ESP32)
+  isPrivate     Boolean       @default(false)
   blocksData    Json?
   schematicData Json?
   codeData      String?       @db.Text
@@ -54,17 +64,19 @@ model Project {
   chatMessages  ChatMessage[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
+
+  @@index([userId, updatedAt])
 }
 
 model Plan {
-  id              String         @id @default(uuid())
-  name            String         @unique // Free, Premium, Educativo
-  stripePriceId   String?
-  price           Float          @default(0.0)
-  features        Json?
-  subscriptions   Subscription[]
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  id            String         @id @default(uuid())
+  name          String         @unique
+  stripePriceId String?
+  price         Float          @default(0.0)
+  features      Json?
+  subscriptions Subscription[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 }
 
 model Subscription {
@@ -78,6 +90,9 @@ model Subscription {
   currentPeriodEnd     DateTime?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
+
+  @@index([userId, status])
+  @@index([stripeSubscriptionId])
 }
 
 model Payment {
@@ -89,6 +104,8 @@ model Payment {
   stripePaymentIntentId String?
   status                String   @default("completed")
   createdAt             DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 model ChatMessage {
@@ -101,4 +118,240 @@ model ChatMessage {
   mode      ChatMode @default(tutor)
   content   String   @db.Text
   createdAt DateTime @default(now())
+
+  @@index([userId, projectId, createdAt])
+}
+
+model AiCache {
+  id        String   @id @default(uuid())
+  cacheKey  String   @unique
+  mode      ChatMode @default(tutor)
+  prompt    String   @db.Text
+  response  String   @db.Text
+  hits      Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Course {
+  id                   String   @id // slug estable, ej. "electronica-basica"
+  title                String
+  subtitle             String   @db.Text
+  audience             String   @default("student") // student | teacher | fabrication
+  level                String   @default("Principiante")
+  ageRange             String   @default("8–18+ años")
+  color                String   @default("#00D4FF")
+  icon                 String   @default("bolt")
+  estimatedHours       Int      @default(6)
+  tags                 Json?
+  recommendedMaterials Json?
+  isPublished          Boolean  @default(true)
+  sortOrder            Int      @default(0)
+  lessons              Lesson[]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([audience, isPublished, sortOrder])
+}
+
+model Lesson {
+  id            String         @id // ej. "eb-1"
+  courseId      String
+  course        Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title         String
+  summary       String         @db.Text
+  durationMin   Int            @default(5)
+  xpReward      Int            @default(50)
+  isPremium     Boolean        @default(false)
+  labType       String?        // closed-circuit | resistor-color | series-parallel | multimeter | transistor-relay | digital-pwm | creative-*
+  labConfig     Json?
+  labTool       Json?
+  videoUrl      String?
+  videoDuration String?
+  wokwiUrl      String?
+  simulideUrl   String?
+  guidePdfUrl   String?
+  theoryBlocks  Json
+  sortOrder     Int            @default(0)
+  questions     QuizQuestion[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([courseId, sortOrder])
+}
+
+model QuizQuestion {
+  id           String   @id @default(uuid())
+  lessonId     String
+  lesson       Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  prompt       String   @db.Text
+  options      Json
+  correctIndex Int
+  explanation  String   @db.Text
+  sortOrder    Int      @default(0)
+
+  @@index([lessonId, sortOrder])
+}
+
+model DiagnosticProfile {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  audienceRole     String   @default("student")
+  ageGroup         String   @default("13-17")
+  skillLevel       String   @default("beginner")
+  interests        Json?
+  recommendedTrack String   @default("electronica-basica")
+  xp               Int      @default(0)
+  streakDays       Int      @default(1)
+  hearts           Int      @default(5)
+  lastActiveAt     DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model CourseProgress {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId    String
+  lessonId    String
+  completed   Boolean  @default(true)
+  score       Int      @default(100)
+  attempts    Int      @default(1)
+  xpEarned    Int      @default(50)
+  completedAt DateTime @default(now())
+
+  @@unique([userId, courseId, lessonId])
+  @@index([userId, courseId])
+}
+
+model Organization {
+  id           String    @id @default(uuid())
+  name         String
+  type         String    @default("Colegio Privado")
+  country      String    @default("Venezuela")
+  city         String?
+  contactName  String
+  contactEmail String
+  planName     String    @default("Colegio Plan Aula")
+  maxSeats     Int       @default(40)
+  usedSeats    Int       @default(0)
+  annualPrice  Float     @default(590)
+  status       String    @default("active")
+  expiresAt      DateTime?
+  users          User[]
+  calendarConfig AcademicCalendarConfig?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+}
+
+model Classroom {
+  id             String                  @id @default(uuid())
+  code           String                  @unique
+  name           String
+  gradeLevel     String                  @default("Secundaria")
+  teacherId      String
+  students       StudentProfile[]
+  calendarConfig AcademicCalendarConfig?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  @@index([teacherId])
+}
+
+model AcademicCalendarConfig {
+  id             String        @id @default(uuid())
+  organizationId String?       @unique
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  classroomId    String?       @unique
+  classroom      Classroom?    @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  name           String
+  countryPreset  String        @default("VE_MPPE") // VE_MPPE | CO_CAL_A | CO_CAL_B | MX_SEP | ES_LOMLOE | AR_CL_PE_SUR | VACATION_INTENSIVE | CUSTOM
+  modality       String        @default("SCHOOL_YEAR") // SCHOOL_YEAR | VACATION_INTENSIVE
+  startDate      DateTime
+  endDate        DateTime
+  totalWeeks     Int           @default(36)
+  gradingScale   String        @default("SCALE_20") // SCALE_20 | SCALE_10 | SCALE_5 | SCALE_7 | PERCENT_100
+  passingPercent Float         @default(70)
+  termsConfig    Json          // [{ name, startDate, endDate, fromLesson, toLesson }]
+  holidays       Json?         // [{ name, startDate, endDate }]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([countryPreset])
+  @@index([modality])
+}
+
+model StudentProfile {
+  id           String     @id @default(uuid())
+  userId       String     @unique
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName     String
+  nationalId   String
+  age          Int
+  schoolYear   String
+  section      String?
+  institution  String
+  guardianName String?
+  classroomId  String?
+  classroom    Classroom? @relation(fields: [classroomId], references: [id], onDelete: SetNull)
+  badges       Json?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([nationalId])
+  @@index([classroomId])
+  @@index([schoolYear])
+}
+
+model SystemSetting {
+  key         String   @id
+  category    String   // GENERAL | ACADEMY | AI | BILLING
+  label       String
+  description String?  @db.Text
+  valueType   String   // STRING | NUMBER | BOOLEAN | JSON
+  value       String   @db.Text
+  isPublic    Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+model LibraryCategory {
+  id           String            @id @default(uuid())
+  slug         String            @unique
+  name         String
+  description  String?           @db.Text
+  defaultColor String            @default("#00F5D4")
+  orderIndex   Int               @default(0)
+  resources    LibraryResource[]
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([orderIndex])
+}
+
+model LibraryResource {
+  id           String          @id @default(uuid())
+  categoryId   String
+  category     LibraryCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  subtopic     String?
+  title        String
+  subtitle     String?
+  resourceType String          @default("PDF_GUIDE") // TUTORIAL | YOUTUBE | PDF_GUIDE | DATASHEET | WEB_TOOL | SIMULATOR
+  url          String
+  spineColor   String          @default("#00F5D4")
+  summary      String          @db.Text
+  tags         String          @default("")
+  pedagogyTier String          @default("ALL") // ALL | EXPLORER | MAKER | ENGINEER
+  featured     Boolean         @default(false)
+  orderIndex   Int             @default(0)
+  chapters     Json            @default("[]")
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([categoryId])
+  @@index([subtopic])
+  @@index([featured])
 }

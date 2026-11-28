@@ -1,125 +1,140 @@
-import { Injectable, BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  ConflictException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
+import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../prisma/prisma.service';
-import { SupabaseService } from '../lib/supabase.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+
+const DEFAULT_DEV_JWT_SECRET = 'magia-control-local-dev-secret-change-in-prod';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly supabaseService: SupabaseService,
-  ) { }
+    private readonly configService: ConfigService,
+  ) {}
+
+  private getJwtSecret(): string {
+    return this.configService.get<string>('JWT_SECRET') || DEFAULT_DEV_JWT_SECRET;
+  }
+
+  private hashPassword(password: string): string {
+    const salt = randomBytes(16).toString('hex');
+    const derivedKey = scryptSync(password, salt, 64).toString('hex');
+    return `${salt}:${derivedKey}`;
+  }
+
+  private verifyPassword(password: string, storedHash: string): boolean {
+    const parts = storedHash.split(':');
+    if (parts.length !== 2) {
+      return false;
+    }
+    const [salt, keyHex] = parts;
+    const derivedKey = scryptSync(password, salt, 64);
+    const keyBuffer = Buffer.from(keyHex, 'hex');
+
+    if (derivedKey.length !== keyBuffer.length) {
+      return false;
+    }
+
+    return timingSafeEqual(derivedKey, keyBuffer);
+  }
+
+  private signToken(user: { id: string; email: string; role: string }): string {
+    return jwt.sign(
+      {
+        sub: user.id,
+        email: user.email,
+        role: user.role,
+      },
+      this.getJwtSecret(),
+      { expiresIn: '7d' },
+    );
+  }
 
   async register(registerDto: RegisterDto) {
-    const { email, password, name } = registerDto;
-    //const client = this.supabaseService.client;
-    const client = this.supabaseService.getClient();
+    const email = registerDto.email.trim().toLowerCase();
+    const name = registerDto.name.trim();
+    const { password } = registerDto;
 
-    // 1. Crear usuario en Supabase Auth
-    const { data: sbData, error: sbError } = await client.auth.signUp({
-      email,
-      password,
-      options: {
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email },
+    });
+
+    const passwordHash = this.hashPassword(password);
+
+    let user;
+    if (existingUser) {
+      if (existingUser.passwordHash) {
+        throw new ConflictException(
+          'Ya existe una cuenta registrada con este correo electrónico',
+        );
+      }
+
+      // Usuario previo sin contraseña local (migrado desde Supabase): establecer contraseña local
+      user = await this.prisma.user.update({
+        where: { id: existingUser.id },
         data: {
-          full_name: name,
-          name: name,
+          passwordHash,
+          name: name || existingUser.name,
         },
-      },
-    });
-
-    if (sbError) {
-      throw new BadRequestException(`Error al registrar en Supabase: ${sbError.message}`);
-    }
-
-    if (!sbData.user) {
-      throw new BadRequestException('No se pudo crear el usuario en Supabase');
-    }
-
-    const supabaseId = sbData.user.id;
-
-    // 2. Sincronizar / crear usuario en PostgreSQL vía Prisma
-    let user = await this.prisma.user.findFirst({
-      where: {
-        OR: [{ supabaseId }, { email }],
-      },
-    });
-
-    if (!user) {
+      });
+    } else {
       user = await this.prisma.user.create({
         data: {
-          supabaseId,
           email,
           name,
+          passwordHash,
           role: 'user',
         },
       });
-    } else if (!user.supabaseId) {
-      user = await this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          supabaseId,
-          name: name || user.name,
-        },
-      });
     }
+
+    const token = this.signToken(user);
+    const { passwordHash: _removed, ...safeUser } = user;
 
     return {
       message: 'Usuario registrado exitosamente',
-      user,
-      session: sbData.session,
-      token: sbData.session?.access_token || null,
+      user: safeUser,
+      token,
     };
   }
 
   async login(loginDto: LoginDto) {
-    const { email, password } = loginDto;
-    //const client = this.supabaseService.client;
-    const client = this.supabaseService.getClient();
-    // 1. Iniciar sesión en Supabase Auth
-    const { data: sbData, error: sbError } = await client.auth.signInWithPassword({
-      email,
-      password,
-    });
+    const email = loginDto.email.trim().toLowerCase();
+    const { password } = loginDto;
 
-    if (sbError) {
-      throw new UnauthorizedException(`Credenciales inválidas: ${sbError.message}`);
-    }
-
-    if (!sbData.user) {
-      throw new UnauthorizedException('No se pudo autenticar el usuario en Supabase');
-    }
-
-    const supabaseId = sbData.user.id;
-
-    // 2. Buscar/Sincronizar usuario en PostgreSQL vía Prisma
-    let user = await this.prisma.user.findFirst({
-      where: {
-        OR: [{ supabaseId }, { email }],
-      },
+    const user = await this.prisma.user.findUnique({
+      where: { email },
     });
 
     if (!user) {
-      user = await this.prisma.user.create({
-        data: {
-          supabaseId,
-          email,
-          name: sbData.user.user_metadata?.full_name || sbData.user.user_metadata?.name || email.split('@')[0],
-          role: 'user',
-        },
-      });
-    } else if (!user.supabaseId) {
-      user = await this.prisma.user.update({
-        where: { id: user.id },
-        data: { supabaseId },
-      });
+      throw new UnauthorizedException('Correo electrónico o contraseña incorrectos');
     }
+
+    if (!user.passwordHash) {
+      throw new UnauthorizedException(
+        'Esta cuenta no tiene contraseña local configurada. Regístrate con este correo para crear una contraseña local.',
+      );
+    }
+
+    const isPasswordValid = this.verifyPassword(password, user.passwordHash);
+    if (!isPasswordValid) {
+      throw new UnauthorizedException('Correo electrónico o contraseña incorrectos');
+    }
+
+    const token = this.signToken(user);
+    const { passwordHash: _removed, ...safeUser } = user;
 
     return {
       message: 'Inicio de sesión exitoso',
-      user,
-      session: sbData.session,
-      token: sbData.session?.access_token || null,
+      user: safeUser,
+      token,
     };
   }
 }

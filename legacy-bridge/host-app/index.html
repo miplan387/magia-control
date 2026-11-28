@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Control-MagIA — Puente Hardware Legado LPT</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #0a1128;
+        color: #ffffff;
+        font-family: Inter, system-ui, sans-serif;
+      }
+      h1 { margin: 0 0 6px; color: #00d4ff; font-size: 20px; }
+      p { color: #94a3b8; font-size: 13px; margin-top: 0; }
+      .leds { display: flex; gap: 10px; margin: 20px 0; }
+      .led {
+        width: 48px;
+        height: 48px;
+        border-radius: 10px;
+        background: #121c3b;
+        border: 1px solid rgba(0, 212, 255, 0.3);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .led.on { background: #00d4ff; color: #0a1128; box-shadow: 0 0 16px #00d4ff; }
+      #log {
+        background: #070d20;
+        border: 1px solid rgba(255, 0, 229, 0.3);
+        border-radius: 10px;
+        padding: 12px;
+        font-family: monospace;
+        font-size: 12px;
+        height: 160px;
+        overflow-y: auto;
+        color: #38bdf8;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Control-MagIA · App Host LPT</h1>
+    <p>Servidor WebSocket local activo en <strong>ws://127.0.0.1:9876</strong> (Direcciones: 0x378 / 0x278 / 0x3BC)</p>
+    <div class="leds" id="leds"></div>
+    <div id="log">[Host] Esperando comandos desde la extensión Chrome Control-MagIA...</div>
+    <script>
+      const { ipcRenderer } = require('electron');
+      const ledsEl = document.getElementById('leds');
+      const logEl = document.getElementById('log');
+
+      function renderLeds(byteVal) {
+        ledsEl.innerHTML = '';
+        for (let i = 7; i >= 0; i--) {
+          const on = Boolean(byteVal & (1 << i));
+          const div = document.createElement('div');
+          div.className = 'led' + (on ? ' on' : '');
+          div.textContent = 'D' + i;
+          ledsEl.appendChild(div);
+        }
+      }
+      renderLeds(0);
+
+      ipcRenderer.on('lpt-update', (_event, data) => {
+        renderLeds(data.value);
+        logEl.innerHTML += `<br/>[${new Date().toLocaleTimeString()}] ${data.address} -> ${data.hex} (${data.binary}) [${data.mode}]`;
+        logEl.scrollTop = logEl.scrollHeight;
+      });
+    </script>
+  </body>
+</html>

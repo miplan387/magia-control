@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -13,6 +11,17 @@ services:
       - '5432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
+  # Servicio opcional de Simulador Velxio (levantar con: docker compose --profile simulador up -d)
+  velxio:
+    image: ghcr.io/velxio/velxio:latest
+    container_name: magia_control_velxio
+    profiles: ['simulador']
+    restart: unless-stopped
+    ports:
+      - '8085:80'
+    environment:
+      - ALLOWED_ORIGINS=http://localhost:5173
 
 volumes:
   postgres_data:

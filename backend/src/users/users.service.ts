@@ -60,6 +60,21 @@ export class UsersService {
     });
   }
 
+  async updateProfile(userId: string, name: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('Usuario no encontrado');
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { name: name.trim() },
+    });
+
+    const { passwordHash: _removed, ...safeUser } = updated;
+    return safeUser;
+  }
+
   async updateUserRole(userId: string, role: Role) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {

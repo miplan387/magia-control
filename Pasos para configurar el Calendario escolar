@@ -1,0 +1,7 @@
+Simula el flujo completo de un Colegio en Venezuela (localhost:5173):
+
+Paso A (Rol Docente / Admin): Ve a /cursos → pestaña Docentes (o /admin → Calendarios Escolares), crea/selecciona un aula (MAGIA-XXXX), elige el preset Venezuela (MPPE - 3 Lapsos, Escala 01–20), haz clic en "Distribuir Lecciones Automáticamente" y guarda.
+
+Paso B (Rol Estudiante): Abre una ventana de incógnito, registra un alumno nuevo, entra a Cursos Didácticos, llena la Ficha del Estudiante ingresando ese código MAGIA-XXXX, verifica que la Lección 2 tenga candado, completa la Lección 1 y observa cómo el sistema convierte su calificación a escala 01–20 pts, le asigna su insignia y muestra su semáforo 🟢 Al día.
+
+Paso C (Boletín Oficial): Vuelve a la pestaña del Profesor y descarga el Acta Oficial en PDF/CSV para comprobar el desglose por Lapso 1, 2 y 3.

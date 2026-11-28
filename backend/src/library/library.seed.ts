@@ -1,0 +1,1361 @@
+import { PrismaClient } from '@prisma/client';
+
+export interface LibraryCategorySeed {
+  slug: string;
+  name: string;
+  description: string;
+  defaultColor: string;
+  orderIndex: number;
+}
+
+export interface LibraryChapterSeed {
+  id: string;
+  section?: string;
+  powerRating?: string;
+  title: string;
+  resourceType: 'YOUTUBE' | 'PDF_GUIDE' | 'DATASHEET' | 'WEB_TOOL' | 'SIMULATOR';
+  url: string;
+  note?: string;
+  createdBy?: 'ADMIN' | 'USER';
+}
+
+export interface LibraryResourceSeed {
+  categorySlug: string;
+  subtopic?: string;
+  title: string;
+  subtitle: string;
+  resourceType: 'TUTORIAL' | 'YOUTUBE' | 'PDF_GUIDE' | 'DATASHEET' | 'WEB_TOOL' | 'SIMULATOR';
+  url: string;
+  spineColor: string;
+  summary: string;
+  tags: string;
+  pedagogyTier: 'ALL' | 'EXPLORER' | 'MAKER' | 'ENGINEER';
+  featured?: boolean;
+  orderIndex: number;
+  chapters?: LibraryChapterSeed[];
+}
+
+export const DEFAULT_LIBRARY_CATEGORIES: LibraryCategorySeed[] = [
+  {
+    slug: 'tutoriales',
+    name: 'Tutoriales (Organizados por Temas)',
+    description: 'Guías prácticas paso a paso y video-tutoriales clasificados por subtema técnico.',
+    defaultColor: '#00F5D4',
+    orderIndex: 1,
+  },
+  {
+    slug: 'datasheets',
+    name: 'Datasheets',
+    description: 'Hojas de datos oficiales, diagramas de pines (pinouts) y especificaciones de fabricantes.',
+    defaultColor: '#38BDF8',
+    orderIndex: 2,
+  },
+  {
+    slug: 'electronica-analogica',
+    name: 'Electrónica Analógica',
+    description: 'Componentes pasivos y activos, desde las válvulas termoiónicas hasta semiconductores modernos.',
+    defaultColor: '#F59E0B',
+    orderIndex: 3,
+  },
+  {
+    slug: 'electronica-digital',
+    name: 'Electrónica Digital',
+    description: 'Familias TTL, CMOS, compuertas lógicas, Flip-Flops, contadores, registros y memorias.',
+    defaultColor: '#A855F7',
+    orderIndex: 4,
+  },
+  {
+    slug: 'mediciones-electricas',
+    name: 'Mediciones Eléctricas',
+    description: 'Uso profesional de tester/multímetro, osciloscopios analógicos y digitales y trazadores.',
+    defaultColor: '#10B981',
+    orderIndex: 5,
+  },
+  {
+    slug: 'microprocesadores',
+    name: 'Microprocesadores',
+    description: 'Evolución y arquitectura desde el Intel 4004 y Z80 hasta procesadores multicore actuales.',
+    defaultColor: '#EC4899',
+    orderIndex: 6,
+  },
+  {
+    slug: 'microcontroladores',
+    name: 'Microcontroladores',
+    description: 'Desde 8051 y PIC hasta AVR, ARM Cortex-M (STM32), ESP32 y arquitecturas RISC-V.',
+    defaultColor: '#00D4FF',
+    orderIndex: 7,
+  },
+  {
+    slug: 'modulos-arduino',
+    name: 'Módulos de Arduino y Maker',
+    description: 'Shields, sensores, drivers de motores, pantallas OLED y periféricos comerciales listos para conectar.',
+    defaultColor: '#14B8A6',
+    orderIndex: 8,
+  },
+  {
+    slug: 'automatizacion-control',
+    name: 'Automatización y Control',
+    description: 'PLC, variadores de frecuencia (VFD), control PID, motores industriales, sensores y transmisores.',
+    defaultColor: '#F97316',
+    orderIndex: 9,
+  },
+  {
+    slug: 'iot',
+    name: 'IoT',
+    description: 'Internet de las Cosas para hogar inteligente, telemetría en la nube e industria 4.0.',
+    defaultColor: '#00FF87',
+    orderIndex: 10,
+  },
+  {
+    slug: 'comunicaciones',
+    name: 'Comunicaciones Alámbricas e Inalámbricas',
+    description: 'Buses cableados (I2C, SPI, UART, RS-485, CAN) y enlaces RF, Wi-Fi, Bluetooth BLE y LoRa.',
+    defaultColor: '#6366F1',
+    orderIndex: 11,
+  },
+  {
+    slug: 'robotica',
+    name: 'Robótica',
+    description: 'Brazos robóticos, drones, prótesis mioeléctricas, visión artificial y robots móviles autónomos.',
+    defaultColor: '#FF00E5',
+    orderIndex: 12,
+  },
+  {
+    slug: 'proyectos-diy',
+    name: 'Proyectos DIY',
+    description: 'Montajes completos paso a paso, audio, iluminación NeoPixel y carcasas en impresión 3D.',
+    defaultColor: '#EAB308',
+    orderIndex: 13,
+  },
+  {
+    slug: 'otras-categorias',
+    name: 'Otras Categorías',
+    description: 'Espacio extensible para Electromedicina, Agropecuaria Tech, Energías Renovables y más.',
+    defaultColor: '#22D3EE',
+    orderIndex: 14,
+  },
+];
+
+export const DEFAULT_LIBRARY_RESOURCES: LibraryResourceSeed[] = [
+  // 1. Tutoriales (5 subtemas)
+  {
+    categorySlug: 'tutoriales',
+    subtopic: 'Soldadura y Herramientas',
+    title: 'Manual Visual de Soldadura Electrónica con Estaño',
+    subtitle: 'Guía Maker · Buenas Prácticas IPC',
+    resourceType: 'TUTORIAL',
+    url: 'https://learn.adafruit.com/adafruit-guide-excellent-soldering',
+    spineColor: '#00F5D4',
+    summary: 'Aprende temperatura ideal del cautín, limpieza de punta, cómo evitar soldaduras frías y uso seguro de malla desoldadora.',
+    tags: 'tutorial, soldadura, cautin, estano, herramientas, pcb, ipc',
+    pedagogyTier: 'EXPLORER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'tutoriales',
+    subtopic: 'ESP32 y MicroPython',
+    title: 'Iniciación Práctica a ESP32 con MicroPython y Wi-Fi',
+    subtitle: 'Random Nerd Tutorials · Serie ESP32',
+    resourceType: 'TUTORIAL',
+    url: 'https://randomnerdtutorials.com/getting-started-with-esp32/',
+    spineColor: '#00D4FF',
+    summary: 'Configuración de pines GPIO, PWM, ADC, servidor web embebido y depuración serial paso a paso para placas ESP32.',
+    tags: 'tutorial, esp32, micropython, wifi, gpio, pwm, adc',
+    pedagogyTier: 'MAKER',
+    featured: true,
+    orderIndex: 2,
+  },
+  {
+    categorySlug: 'tutoriales',
+    subtopic: 'Osciloscopio y Mediciones',
+    title: 'Cómo Usar un Osciloscopio Digital Desde Cero',
+    subtitle: 'SparkFun Learn · Instrumentación',
+    resourceType: 'TUTORIAL',
+    url: 'https://learn.sparkfun.com/tutorials/how-to-use-an-oscilloscope',
+    spineColor: '#10B981',
+    summary: 'Domina base de tiempo, voltios/división, disparo (trigger), sondas 10× y medición segura de señales PWM y AC.',
+    tags: 'tutorial, osciloscopio, trigger, sonda, mediciones, pwm',
+    pedagogyTier: 'MAKER',
+    featured: true,
+    orderIndex: 3,
+  },
+  {
+    categorySlug: 'tutoriales',
+    subtopic: 'Diseño PCB y 3D',
+    title: 'Tu Primera Placa PCB en KiCad y Carcasa 3D',
+    subtitle: 'KiCad Docs · Flujo Esquemático a Gerber',
+    resourceType: 'TUTORIAL',
+    url: 'https://docs.kicad.org/8.0/en/getting_started_in_kicad/getting_started_in_kicad.html',
+    spineColor: '#FF00E5',
+    summary: 'Flujo completo desde captura de esquemático, asignación de huellas, ruteo a 45°, plano de tierra y exportación Gerber.',
+    tags: 'tutorial, kicad, pcb, gerber, 3d, carcasa, diseno',
+    pedagogyTier: 'ENGINEER',
+    featured: false,
+    orderIndex: 4,
+  },
+  {
+    categorySlug: 'tutoriales',
+    subtopic: 'PLC y Control',
+    title: 'Introducción a Lógica Escalera (Ladder) para PLC',
+    subtitle: 'Automatización Industrial Paso a Paso',
+    resourceType: 'TUTORIAL',
+    url: 'https://www.allaboutcircuits.com/textbook/digital/chpt-6/programmable-logic-controllers-plc/',
+    spineColor: '#F97316',
+    summary: 'Contactos normalmente abiertos/cerrados, bobinas, enclavamientos, temporizadores TON/TOF y diagramas Ladder.',
+    tags: 'tutorial, plc, ladder, control, automatizacion, rele',
+    pedagogyTier: 'ENGINEER',
+    featured: false,
+    orderIndex: 5,
+  },
+  {
+    categorySlug: 'tutoriales',
+    subtopic: 'Taller Maker y Fabricación',
+    title: 'Guía Maestra del Taller Maker: Soldadura, PCB e Impresión 3D',
+    subtitle: 'Fabricación Electrónica y Mecánica Paso a Paso',
+    resourceType: 'TUTORIAL',
+    url: 'https://learn.adafruit.com/adafruit-guide-excellent-soldering',
+    spineColor: '#00F5D4',
+    summary: 'Manual práctico integral para montar tu taller electrónico: soldadura THT/SMD, diseño de PCBs en KiCad, lectura de esquemáticos y carcasas paramétricas 3D.',
+    tags: 'tutorial, taller maker, soldadura, tht, smd, kicad, pcb, esquematicos, impresion 3d, carcasas',
+    pedagogyTier: 'ALL',
+    featured: true,
+    orderIndex: 6,
+    chapters: [
+      {
+        id: 'maker-ch-1',
+        section: 'Herramientas y Fabricación Profesional',
+        powerRating: 'Cautín 60 W · Estación Aire Caliente',
+        title: 'Técnicas de Soldadura THT y SMD',
+        resourceType: 'WEB_TOOL',
+        url: 'https://learn.adafruit.com/adafruit-guide-excellent-soldering',
+        note: 'Soldadura de componentes pasantes, montaje superficial SMD, flux y desoldado limpio.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'maker-ch-2',
+        section: 'Herramientas y Fabricación Profesional',
+        powerRating: 'Flujo CAD · 2–4 Capas Gerber',
+        title: 'Diseño de Circuitos Impresos en KiCad desde Cero',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://docs.kicad.org/8.0/en/getting_started_in_kicad/getting_started_in_kicad.html',
+        note: 'Captura esquemática, reglas DRC, planos de masa y generación de archivos Gerber/BOM.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'maker-ch-3',
+        section: 'Herramientas y Fabricación Profesional',
+        powerRating: 'Normas IEC / IEEE · Símbolos',
+        title: 'Lectura de Diagramas Esquemáticos',
+        resourceType: 'WEB_TOOL',
+        url: 'https://learn.sparkfun.com/tutorials/how-to-read-a-schematic',
+        note: 'Interpretación de nodos, buses, etiquetas de red, polaridades y bloques funcionales.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'maker-ch-4',
+        section: 'Herramientas y Fabricación Profesional',
+        powerRating: 'FDM PLA / PETG · Tolerancia ±0.3 mm',
+        title: 'Diseño de Carcasas Paramétricas 3D',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://help.prusa3d.com/category/3d-modeling_230',
+        note: 'Holguras de puertos USB, insertos roscados M3, ventilación y diseño para impresión sin soportes.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+
+  // 2. Datasheets — Categoría en modo Dashboard Buscador Inteligente (sin libros estáticos redundantes)
+
+  // 3. Electrónica Analógica
+  {
+    categorySlug: 'electronica-analogica',
+    subtopic: 'Historia y Semiconductores',
+    title: 'De las Válvulas Termoiónicas al Transistor MOSFET',
+    subtitle: 'All About Circuits · Volumen Semiconductores',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.allaboutcircuits.com/textbook/semiconductors/',
+    spineColor: '#F59E0B',
+    summary: 'Recorrido riguroso desde el triodo de vacío hasta diodos PN, BJT, JFET, MOSFET y amplificadores operacionales.',
+    tags: 'valvula, tubo de vacio, transistor, bjt, mosfet, diodo, analogica',
+    pedagogyTier: 'ALL',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'electronica-analogica',
+    subtopic: 'Amplificadores Operacionales',
+    title: 'Op-Amps para Todos: Filtros, Comparadores e Instrumentación',
+    subtitle: 'Texas Instruments · Reference Guide',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.ti.com/lit/an/slod006b/slod006b.pdf',
+    spineColor: '#D97706',
+    summary: 'Topologías inversor, no inversor, seguidor, filtros activos pasa-bajo/Notch y amplificadores de instrumentación.',
+    tags: 'opamp, amplificador operacional, filtro, analogica, lm358, ina128',
+    pedagogyTier: 'ENGINEER',
+    featured: false,
+    orderIndex: 2,
+  },
+  {
+    categorySlug: 'electronica-analogica',
+    subtopic: 'Electrónica de Potencia y SMPS',
+    title: 'Fuentes Conmutadas (SMPS), Inversores y Electrónica de Potencia',
+    subtitle: 'Texas Instruments & Power Electronics · Manual Técnico',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.ti.com/power-management/overview.html',
+    spineColor: '#F59E0B',
+    summary: 'Diseño de conversores DC-DC Buck/Boost/Buck-Boost, inversores DC-AC de onda pura SPWM, control con MOSFET/IGBT y transformadores de ferrita.',
+    tags: 'smps, fuente conmutada, inversor, spwm, buck, boost, mosfet, igbt, ferrita, potencia',
+    pedagogyTier: 'ENGINEER',
+    featured: true,
+    orderIndex: 3,
+    chapters: [
+      {
+        id: 'smps-ch-1',
+        section: 'Conversores DC-DC e Inversores',
+        powerRating: '10 W – 300 W · Conversión DC-DC',
+        title: 'Topologías Buck, Boost y Buck-Boost',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://www.ti.com/lit/an/slva057/slva057.pdf',
+        note: 'Cálculo de inductancia, ciclo de trabajo PWM, rizado de salida y eficiencia en fuentes conmutadas.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'smps-ch-2',
+        section: 'Conversores DC-DC e Inversores',
+        powerRating: '100 W – 1,500 W · Onda Senoidal Pura',
+        title: 'Inversor DC-AC de Onda Pura SPWM',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.allaboutcircuits.com/technical-articles/dc-to-ac-conversion-understanding-inverters/',
+        note: 'Modulación sinusoidal SPWM, puente H de potencia, filtro LC de salida y protecciones.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'smps-ch-3',
+        section: 'Conversores DC-DC e Inversores',
+        powerRating: '50 W – 2,000 W+ · Conmutación Rápida',
+        title: 'Control de Motores con MOSFET e IGBT',
+        resourceType: 'DATASHEET',
+        url: 'https://www.infineon.com/cms/en/product/power/igbt/',
+        note: 'Drivers de compuerta (gate drivers), tiempo muerto (dead-time), pérdidas de conmutación y snubbers.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'smps-ch-4',
+        section: 'Conversores DC-DC e Inversores',
+        powerRating: '20 kHz – 200 kHz · Aislamiento Galvánico',
+        title: 'Diseño de Transformadores de Ferrita',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://www.ti.com/lit/ml/slup126/slup126.pdf',
+        note: 'Selección de núcleo EE/ETD, densidad de flujo, entrehierro en Flyback y efecto pelicular.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+
+  // 4. Electrónica Digital
+  {
+    categorySlug: 'electronica-digital',
+    subtopic: 'Lógica Combinacional y Secuencial',
+    title: 'Familias Lógicas TTL (74xx) y CMOS (4000): Guía Maestra',
+    subtitle: 'All About Circuits · Volumen Digital',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.allaboutcircuits.com/textbook/digital/',
+    spineColor: '#A855F7',
+    summary: 'Álgebra de Boole, mapas de Karnaugh, niveles lógicos TTL vs CMOS, Flip-Flops JK/D, contadores, registros y memorias RAM/ROM.',
+    tags: 'ttl, cmos, 74hc, flip-flop, contador, registro, memoria, digital',
+    pedagogyTier: 'ALL',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'electronica-digital',
+    subtopic: 'Simulación Digital',
+    title: 'CircuitVerse — Simulador Interactivo de Compuertas y CPU',
+    subtitle: 'Herramienta Web Educativa Open Source',
+    resourceType: 'SIMULATOR',
+    url: 'https://circuitverse.org/simulator',
+    spineColor: '#9333EA',
+    summary: 'Construye y prueba compuertas lógicas, sumadores, multiplexores, contadores binarios y máquinas de estado en el navegador.',
+    tags: 'digital, simulador, compuertas, flip-flop, binario, ttl, cmos',
+    pedagogyTier: 'EXPLORER',
+    featured: false,
+    orderIndex: 2,
+  },
+
+  // 5. Mediciones Eléctricas
+  {
+    categorySlug: 'mediciones-electricas',
+    subtopic: 'Multímetro / Tester',
+    title: 'Guía Completa del Multímetro Digital (V, I, Ω y Continuidad)',
+    subtitle: 'SparkFun Learn · Laboratorio Seguro',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://learn.sparkfun.com/tutorials/how-to-use-a-multimeter',
+    spineColor: '#10B981',
+    summary: 'Cómo medir voltaje en paralelo, corriente en serie sin quemar el fusible, resistencia, diodos y pruebas de continuidad.',
+    tags: 'multimetro, tester, voltaje, corriente, continuidad, mediciones',
+    pedagogyTier: 'EXPLORER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'mediciones-electricas',
+    subtopic: 'Osciloscopios',
+    title: 'Fundamentos de Osciloscopios Analógicos y Digitales (XYZ)',
+    subtitle: 'Tektronix · Manual Técnico Clásico',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.tek.com/en/documents/primer/xyzs-oscilloscopes',
+    spineColor: '#059669',
+    summary: 'Diferencias entre tubo CRT analógico y muestreo DSO digital, ancho de banda, tasa de muestreo y análisis FFT.',
+    tags: 'osciloscopio, dso, analogico, digital, tektronix, mediciones, fft',
+    pedagogyTier: 'ENGINEER',
+    featured: false,
+    orderIndex: 2,
+  },
+
+  // 6. Microprocesadores
+  {
+    categorySlug: 'microprocesadores',
+    subtopic: 'Historia y Arquitectura',
+    title: 'Del Intel 4004 y Zilog Z80 a las CPUs Multicore Modernas',
+    subtitle: 'Historia de la Arquitectura de Computadoras',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.intel.com/content/www/us/en/history/museum-story-of-intel-4004.html',
+    spineColor: '#EC4899',
+    summary: 'Arquitectura Von Neumann vs Harvard, buses de datos/direcciones, ciclo Fetch-Decode-Execute, pipeline y caché moderna.',
+    tags: 'microprocesador, 4004, z80, 8086, cpu, arquitectura, pipeline',
+    pedagogyTier: 'ALL',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'microprocesadores',
+    subtopic: 'Arquitectura Abierta',
+    title: 'RISC-V Architecture & Instruction Set Specifications',
+    subtitle: 'RISC-V International · Estándar Abierto',
+    resourceType: 'WEB_TOOL',
+    url: 'https://riscv.org/technical/specifications/',
+    spineColor: '#DB2777',
+    summary: 'Especificación abierta del conjunto de instrucciones RISC-V que impulsa la nueva generación de procesadores y SoCs.',
+    tags: 'risc-v, isa, microprocesador, ensamblador, registros, cpu',
+    pedagogyTier: 'ENGINEER',
+    featured: false,
+    orderIndex: 2,
+  },
+
+  // 7. Microcontroladores (con el libro Arduino ubicado inmediatamente al lado)
+  {
+    categorySlug: 'microcontroladores',
+    subtopic: 'Familias Clásicas y Modernas',
+    title: 'Evolución de Microcontroladores: 8051, PIC, AVR, STM32 y ESP32',
+    subtitle: 'Microchip & ARM · Referencia Comparativa',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.microchip.com/en-us/products/microcontrollers-and-microprocessors',
+    spineColor: '#00D4FF',
+    summary: 'Comparativa de arquitecturas 8/16/32 bits (incluyendo SGS-Thomson ST62, 8051, PIC, AVR, STM32 y ESP32), interrupciones, timers, DMA y criterios de selección.',
+    tags: 'microcontrolador, 8051, pic, avr, stm32, esp32, arm, risc-v, st62, sgs-thomson, st62t10, st62t20, st62e25',
+    pedagogyTier: 'MAKER',
+    featured: true,
+    orderIndex: 1,
+    chapters: [
+      {
+        id: 'mcu-ch-1',
+        section: 'Familias Clásicas de 8 Bits',
+        title: 'Arquitecturas 8, 16 y 32 bits: 8051, PIC y AVR',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.microchip.com/en-us/products/microcontrollers-and-microprocessors',
+        note: 'Comparativa oficial de familias Microchip PIC y AVR.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'mcu-ch-st62-1',
+        section: 'Familias Clásicas de 8 Bits',
+        powerRating: '8-bit · 3 V – 6 V · OTP / EPROM',
+        title: 'Micros SGS-Thomson ST62 (ST62T10 / ST62T20 / ST62E25)',
+        resourceType: 'DATASHEET',
+        url: 'https://www.alldatasheet.com/view.jsp?Searchword=ST62T10',
+        note: 'Hojas de datos oficiales de la familia clásica SGS-Thomson ST62 (ST62T10, ST62T20, ST62E25): arquitectura de 8 bits, ADC integrado, watchdog y pinout DIP.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'mcu-ch-st62-2',
+        section: 'Familias Clásicas de 8 Bits',
+        powerRating: '8-bit ST6 · Ensamblador y Documentación ST',
+        title: 'ST62 — Documentación Técnica y Legado STMicroelectronics',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.st.com/en/microcontrollers-microprocessors.html',
+        note: 'Referencias de migración, notas de aplicación y catálogo técnico histórico de SGS-Thomson / STMicroelectronics.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'mcu-ch-st62-3',
+        section: 'Familias Clásicas de 8 Bits',
+        powerRating: '8-bit ST62T20 / ST62E25 · Programadores DIY',
+        title: 'Recursos DIY e Históricos para Microcontroladores ST62',
+        resourceType: 'DATASHEET',
+        url: 'https://www.alldatasheet.com/view.jsp?Searchword=ST62T20',
+        note: 'Datasheets ST62T20/ST62E25, esquemas de programación OTP/EPROM y reparaciones de placas clásicas con ST62.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'mcu-ch-2',
+        section: 'Familias Modernas de 32 Bits',
+        title: 'Familia ESP32: Dual-Core, Wi-Fi, BLE y ADC',
+        resourceType: 'DATASHEET',
+        url: 'https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf',
+        note: 'Hoja de datos oficial de Espressif Systems.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'mcu-ch-3',
+        section: 'Familias Modernas de 32 Bits',
+        title: 'STM32 ARM Cortex-M: Timers, PWM y DMA',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.st.com/en/microcontrollers-microprocessors/stm32-32-bit-arm-cortex-mcus.html',
+        note: 'Portal técnico oficial de STMicroelectronics.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+  {
+    categorySlug: 'microcontroladores',
+    subtopic: 'Ecosistema Arduino',
+    title: 'Arduino: Ecosistema, Placas y Programación',
+    subtitle: 'Arduino Oficial · Guía Enciclopédica C++ y Hardware',
+    resourceType: 'WEB_TOOL',
+    url: 'https://docs.arduino.cc/',
+    spineColor: '#00E5A0',
+    summary: 'Manual integral de placas Arduino (UNO, Nano, Mega, Leonardo), lenguaje C++ embebido, simulación interactiva en Wokwi y buses Serial, I2C y SPI.',
+    tags: 'arduino, uno, nano, mega, c++, pinout, wokwi, serial, i2c, spi, microcontroladores',
+    pedagogyTier: 'ALL',
+    featured: true,
+    orderIndex: 2,
+    chapters: [
+      {
+        id: 'ard-ch-1',
+        title: 'Arquitectura y Pinout Arduino (UNO, Nano y Mega)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.arduino.cc/hardware/',
+        note: 'Mapas oficiales de pines digitales, analógicos, PWM y alimentación.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'ard-ch-2',
+        title: 'Referencia Oficial C++ Arduino (setup, loop, pines y librerías)',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://docs.arduino.cc/language-reference/',
+        note: 'Sintaxis completa de funciones digitales, analógicas, millis() e interrupciones.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'ard-ch-3',
+        title: 'Simulador Interactivo Wokwi para Arduino',
+        resourceType: 'SIMULATOR',
+        url: 'https://wokwi.com/arduino',
+        note: 'Prueba tus circuitos y sketches Arduino en tiempo real sin riesgo de dañar placas.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'ard-ch-4',
+        title: 'Comunicación Serial, I2C y SPI en Arduino',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.arduino.cc/learn/communication/wire/',
+        note: 'Guía práctica para conectar pantallas OLED, sensores y módulos por bus serie.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+  {
+    categorySlug: 'microcontroladores',
+    subtopic: 'ESP32 y Raspberry Pi Pico',
+    title: 'Familia ESP32 (S3, C3, C6, CAM) y Raspberry Pi Pico (RP2040/RP2350)',
+    subtitle: 'Espressif & Raspberry Pi · Arquitecturas Dual-Core y RISC-V',
+    resourceType: 'WEB_TOOL',
+    url: 'https://docs.espressif.com/projects/esp-idf/en/stable/esp32/',
+    spineColor: '#FF00E5',
+    summary: 'Guía comparativa de la familia ESP32 (S3, C3, C6, CAM) y Raspberry Pi Pico (RP2040/RP2350): pinouts, Deep Sleep, conectividad inalámbrica y MicroPython vs. FreeRTOS.',
+    tags: 'esp32, esp32-s3, esp32-c3, esp32-c6, esp32-cam, raspberry pi pico, rp2040, rp2350, risc-v, freertos, micropython',
+    pedagogyTier: 'MAKER',
+    featured: true,
+    orderIndex: 3,
+    chapters: [
+      {
+        id: 'esp-pico-ch-1',
+        section: 'Arquitecturas Modernas Dual-Core y RISC-V',
+        powerRating: '3.3 V Lógica · Dual-Core / RISC-V',
+        title: 'Comparativa de Pinouts ESP32 y Pico',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.raspberrypi.com/documentation/microcontrollers/pico-series.html',
+        note: 'Mapa de pines GPIO, ADC, PIO del RP2040/RP2350 y strapping pins del ESP32.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'esp-pico-ch-2',
+        section: 'Arquitecturas Modernas Dual-Core y RISC-V',
+        powerRating: '10 µA – 150 µA · Batería LiPo',
+        title: 'Modos Deep Sleep y Gestión de Batería',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/sleep_modes.html',
+        note: 'Despertar por temporizador RTC, interrupción externa y reducción drástica del consumo.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'esp-pico-ch-3',
+        section: 'Arquitecturas Modernas Dual-Core y RISC-V',
+        powerRating: '2.4 GHz · Wi-Fi 6 / BLE / Zigbee',
+        title: 'Conectividad Wi-Fi 6 / BLE / Zigbee / Thread',
+        resourceType: 'DATASHEET',
+        url: 'https://www.espressif.com/en/products/socs/esp32-c6',
+        note: 'Protocolos multiprotocolo IEEE 802.15.4, Matter y conectividad inalámbrica de nueva generación.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'esp-pico-ch-4',
+        section: 'Arquitecturas Modernas Dual-Core y RISC-V',
+        powerRating: 'Multitarea Real-Time · 2 Núcleos',
+        title: 'Programación en MicroPython vs. C++ FreeRTOS',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.micropython.org/en/latest/esp32/quickref.html',
+        note: 'Cuándo elegir prototipado ágil en MicroPython frente a tareas deterministas en C++ FreeRTOS.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+  {
+    categorySlug: 'microcontroladores',
+    subtopic: 'Simulación en la Nube',
+    title: 'Wokwi — Simulador Online de ESP32, Arduino y STM32',
+    subtitle: 'Laboratorio Virtual en Navegador',
+    resourceType: 'SIMULATOR',
+    url: 'https://wokwi.com/',
+    spineColor: '#0284C7',
+    summary: 'Simula firmware C++/MicroPython con sensores reales, pantallas OLED, servos y Wi-Fi virtual sin riesgo de cortocircuitos.',
+    tags: 'wokwi, simulador, esp32, arduino, stm32, microcontrolador',
+    pedagogyTier: 'ALL',
+    featured: true,
+    orderIndex: 4,
+    chapters: [
+      {
+        id: 'wokwi-ch-1',
+        title: 'Proyectos Base de ESP32 en Wokwi',
+        resourceType: 'SIMULATOR',
+        url: 'https://wokwi.com/esp32',
+        note: 'Plantillas listas para Wi-Fi, OLED y sensores.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'wokwi-ch-2',
+        title: 'Documentación Oficial de Simulación Wokwi',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.wokwi.com/',
+        note: 'Guía de componentes virtuales, analizador lógico y depuración.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+
+  // 8. Módulos de Arduino y Maker
+  {
+    categorySlug: 'modulos-arduino',
+    subtopic: 'Sensores y Actuadores',
+    title: 'Guía Oficial de Lenguaje, Pines y Módulos Arduino',
+    subtitle: 'Arduino Documentation · Referencia',
+    resourceType: 'WEB_TOOL',
+    url: 'https://docs.arduino.cc/learn/',
+    spineColor: '#14B8A6',
+    summary: 'Conexión y librerías para ultrasonido HC-SR04, DHT22, puente H L298N, pantallas OLED SSD1306, relés y servos SG90.',
+    tags: 'arduino, modulos, shields, hcsr04, dht22, l298n, oled, servo',
+    pedagogyTier: 'EXPLORER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'modulos-arduino',
+    subtopic: 'Pinouts Comerciales',
+    title: 'Last Minute Engineers — Atlas de Módulos Maker',
+    subtitle: 'Diagramas de Cableado y Código Probado',
+    resourceType: 'TUTORIAL',
+    url: 'https://lastminuteengineers.com/electronics/arduino-projects/',
+    spineColor: '#0D9488',
+    summary: 'Fichas visuales con pinout, consumo eléctrico y ejemplos listos para GPS, RFID RC522, motores paso a paso A4988 y más.',
+    tags: 'arduino, rfid, stepper, a4988, modulos, sensores, drivers',
+    pedagogyTier: 'MAKER',
+    featured: false,
+    orderIndex: 2,
+  },
+
+  // 9. Automatización y Control
+  {
+    categorySlug: 'automatizacion-control',
+    subtopic: 'Control PID e Instrumentación',
+    title: 'Control PID, Transmisores 4–20 mA y Sintonía Industrial',
+    subtitle: 'Control Engineering · Fundamentos',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.allaboutcircuits.com/textbook/direct-current/',
+    spineColor: '#F97316',
+    summary: 'Lazos cerrados, sintonía Ziegler-Nichols, transmisores industriales 4–20 mA, termopares/PT100 y válvulas proporcionales.',
+    tags: 'pid, plc, 4-20ma, pt100, automatizacion, control, transmisor',
+    pedagogyTier: 'ENGINEER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'automatizacion-control',
+    subtopic: 'Motores y Variadores',
+    title: 'Variadores de Frecuencia (VFD) y Arranque de Motores AC',
+    subtitle: 'Guía Técnica de Potencia Industrial',
+    resourceType: 'WEB_TOOL',
+    url: 'https://www.allaboutcircuits.com/textbook/alternating-current/',
+    spineColor: '#EA580C',
+    summary: 'Control escalar V/f, control vectorial, frenado regenerativo, protecciones térmicas y contactores trifásicos.',
+    tags: 'vfd, variador de frecuencia, motor trifasico, plc, automatizacion',
+    pedagogyTier: 'ENGINEER',
+    featured: false,
+    orderIndex: 2,
+  },
+
+  // 10. IoT
+  {
+    categorySlug: 'iot',
+    subtopic: 'Protocolos IoT',
+    title: 'MQTT Essentials: Mensajería Ligera para Hogar e Industria',
+    subtitle: 'HiveMQ · Arquitectura Pub/Sub',
+    resourceType: 'WEB_TOOL',
+    url: 'https://www.hivemq.com/mqtt-essentials/',
+    spineColor: '#00FF87',
+    summary: 'Tópicos, niveles QoS (0/1/2), Last Will & Testament, brokers TLS y diseño de telemetría escalable para dispositivos ESP32.',
+    tags: 'iot, mqtt, telemetria, domotica, esp32, industria 4.0, cloud',
+    pedagogyTier: 'MAKER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'iot',
+    subtopic: 'Hogar Inteligente',
+    title: 'ESPHome & Home Assistant: Domótica Open Source',
+    subtitle: 'Documentación Oficial ESPHome',
+    resourceType: 'WEB_TOOL',
+    url: 'https://esphome.io/',
+    spineColor: '#22C55E',
+    summary: 'Crea nodos domóticos seguros para iluminación, sensores ambientales y riego automático integrados localmente sin nubes cerradas.',
+    tags: 'iot, domotica, hogar inteligente, esphome, sensores, wifi',
+    pedagogyTier: 'MAKER',
+    featured: false,
+    orderIndex: 2,
+  },
+
+  // 11. Comunicaciones Alámbricas e Inalámbricas
+  {
+    categorySlug: 'comunicaciones',
+    subtopic: 'Buses Cableados',
+    title: 'Buses Serie en Electrónica: UART, I2C, SPI, RS-485 y CAN',
+    subtitle: 'Analog Devices · Guía de Interfaces',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://learn.sparkfun.com/tutorials/i2c',
+    spineColor: '#6366F1',
+    summary: 'Resistencias pull-up en I2C, velocidades SPI, inmunidad diferencial de RS-485/Modbus y tramas robustas en bus CAN automotriz.',
+    tags: 'i2c, spi, uart, rs485, modbus, can, comunicaciones, buses',
+    pedagogyTier: 'MAKER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'comunicaciones',
+    subtopic: 'Inalámbricas y LoRa',
+    title: 'Fundamentos de LoRaWAN, Bluetooth BLE y Radiofrecuencia',
+    subtitle: 'The Things Network · Documentación RF',
+    resourceType: 'WEB_TOOL',
+    url: 'https://www.thethingsnetwork.org/docs/lorawan/',
+    spineColor: '#4F46E5',
+    summary: 'Enlaces de largo alcance y ultra bajo consumo (LoRa 915/868 MHz), perfiles GATT en BLE y cálculo básico de antenas.',
+    tags: 'lora, lorawan, ble, bluetooth, wifi, rf, comunicaciones, inalambrico',
+    pedagogyTier: 'ENGINEER',
+    featured: false,
+    orderIndex: 2,
+  },
+
+  // 12. Robótica Industrial y DIY
+  {
+    categorySlug: 'robotica',
+    subtopic: 'Robótica y ROS',
+    title: 'ROS 2 — Framework Estándar para Robots Móviles y Brazos',
+    subtitle: 'Open Robotics · Documentación Oficial',
+    resourceType: 'WEB_TOOL',
+    url: 'https://docs.ros.org/en/jazzy/',
+    spineColor: '#FF00E5',
+    summary: 'Nodos, tópicos, cinemática directa/inversa, SLAM, navegación autónoma y simulación de manipuladores robóticos.',
+    tags: 'robotica, ros2, brazo robotico, slam, cinematica, drones, vision',
+    pedagogyTier: 'ENGINEER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'robotica',
+    subtopic: 'Drones y Estabilización',
+    title: 'ArduPilot — Piloto Automático Open Source para Drones y Rovers',
+    subtitle: 'ArduPilot Dev Team · Guía Técnica',
+    resourceType: 'WEB_TOOL',
+    url: 'https://ardupilot.org/copter/',
+    spineColor: '#C026D3',
+    summary: 'Controladores de vuelo, fusión sensorial IMU+GPS (EKF), sintonía PID multirotor y telemetría MAVLink.',
+    tags: 'drones, pid, imu, robotica, mavlink, vuelo, autonomo',
+    pedagogyTier: 'MAKER',
+    featured: false,
+    orderIndex: 2,
+  },
+  {
+    categorySlug: 'robotica',
+    subtopic: 'Robótica Móvil, Drones y Prótesis',
+    title: 'Robótica Móvil, Drones y Prótesis Biónicas',
+    subtitle: 'Ingeniería Robótica Aplicada · PID, IMU, EMG y Visión',
+    resourceType: 'WEB_TOOL',
+    url: 'https://docs.opencv.org/4.x/',
+    spineColor: '#F43F5E',
+    summary: 'Manual práctico de robots terrestres con control PID, brazos articulados de 4–6 DOF, drones FPV con IMU MPU6050, prótesis mioeléctricas EMG y visión artificial.',
+    tags: 'robotica, seguidor de linea, pid, ultrasonico, brazo robotico, dron fpv, mpu6050, protesis, emg, opencv, esp32',
+    pedagogyTier: 'MAKER',
+    featured: true,
+    orderIndex: 3,
+    chapters: [
+      {
+        id: 'rob-bio-ch-1',
+        section: 'Robótica Terrestre y Brazos',
+        powerRating: '7.4 V LiPo 2S · Motores DC + PID',
+        title: 'Robot Seguidor de Línea PID',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.pololu.com/docs/0J21/all',
+        note: 'Arreglo de sensores IR QTR, cálculo de error ponderado y sintonía Kp/Ki/Kd en pista.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'rob-bio-ch-2',
+        section: 'Robótica Terrestre y Brazos',
+        powerRating: '5 V – 9 V DC · HC-SR04 + Puente H',
+        title: 'Robot Evita-Obstáculos Ultrasónico',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.arduino.cc/learn/electronics/servo-motors/',
+        note: 'Barrido ultrasónico montado en servomotor y algoritmo reactivo de evasión.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'rob-bio-ch-3',
+        section: 'Robótica Terrestre y Brazos',
+        powerRating: '5 V – 6 V / 5 A · 4–6 Servos MG996R',
+        title: 'Brazo Robótico de 4–6 Grados de Libertad',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.ros.org/en/jazzy/',
+        note: 'Cinemática directa e inversa, control suave de trayectorias y alimentación externa dedicada.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'rob-bio-ch-4',
+        section: 'Drones y Bio-Robótica',
+        powerRating: '11.1 V – 14.8 V LiPo 3S/4S · Brushless ESC',
+        title: 'Dron FPV con Estabilización IMU (MPU6050)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://ardupilot.org/copter/',
+        note: 'Filtro complementario/Kalman para pitch/roll/yaw y lazos PID de estabilización aérea.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'rob-bio-ch-5',
+        section: 'Drones y Bio-Robótica',
+        powerRating: '3.3 V – 5 V Batería Aislada · Señal EMG',
+        title: 'Prótesis Mioeléctrica Controlada por Señal EMG',
+        resourceType: 'WEB_TOOL',
+        url: 'https://learn.sparkfun.com/tutorials/myoware-20-muscle-sensor-development-kit',
+        note: 'Captura de envolvente mioeléctrica, calibración de umbral y accionamiento de dedos biónicos.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'rob-bio-ch-6',
+        section: 'Drones y Bio-Robótica',
+        powerRating: '5 V DC · OpenCV + ESP32-CAM',
+        title: 'Visión Artificial con OpenCV y ESP32',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.opencv.org/4.x/d6/d00/tutorial_py_root.html',
+        note: 'Segmentación por color HSV, detección de centroides y seguimiento de objetos en tiempo real.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+
+  // 13. Proyectos DIY (incluye el apartado "Amplificadores de Audio DIY" clasificado por potencia)
+  {
+    categorySlug: 'proyectos-diy',
+    subtopic: 'Audio y Montajes DIY',
+    title: 'Proyectos DIY: Audio, Potencia y Montajes Electrónicos',
+    subtitle: 'Guía Práctica de Amplificadores de Audio, Iluminación y Fuentes',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://sound-au.com/projects-0.htm',
+    spineColor: '#F59E0B',
+    summary: 'Colección técnica de montajes completos DIY con apartado especializado en Amplificadores de Audio clasificados por potencia (Valvulares, Transistores, TDA, Clase A, Clase AB y Clase D).',
+    tags: 'proyectos, diy, audio, amplificadores, valvulares, transistores, tda, clase a, clase ab, clase d, potencia, rms',
+    pedagogyTier: 'ALL',
+    featured: true,
+    orderIndex: 1,
+    chapters: [
+      {
+        id: 'diy-amp-1',
+        section: 'Amplificadores de Audio DIY',
+        powerRating: '5 W – 50 W RMS · Baja / Media Potencia',
+        title: 'Amplificadores Valvulares',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.valvewizard.co.uk/',
+        note: 'Topologías Single-Ended y Push-Pull con transformador de salida y cálculo de polarización.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-amp-2',
+        section: 'Amplificadores de Audio DIY',
+        powerRating: '50 W – 500 W+ RMS · Media / Alta Potencia',
+        title: 'Amplificadores de Transistores',
+        resourceType: 'WEB_TOOL',
+        url: 'https://sound-au.com/projects-0.htm',
+        note: 'Etapas discretas BJT y MOSFET complementarios, protección contra cortocircuito y fuentes simétricas.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-amp-3',
+        section: 'Amplificadores de Audio DIY',
+        powerRating: '10 W – 100 W RMS · Compacta / Media Potencia',
+        title: 'Amplificadores con TDA',
+        resourceType: 'DATASHEET',
+        url: 'https://www.st.com/resource/en/datasheet/tda7294.pdf',
+        note: 'Circuitos integrados TDA2030, TDA2050 y TDA7294 con PCB compacto y baja distorsión.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-amp-4',
+        section: 'Amplificadores de Audio DIY',
+        powerRating: '5 W – 30 W RMS · Baja Potencia / Alta Fidelidad',
+        title: 'Amplificadores Clase A',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://www.electronics-tutorials.ws/amplifier/amp_5.html',
+        note: 'Conducción continua 360°, mínima distorsión armónica y dimensionamiento de disipadores térmicos.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-amp-5',
+        section: 'Amplificadores de Audio DIY',
+        powerRating: '30 W – 300 W RMS · Media / Alta Potencia',
+        title: 'Amplificadores Clase AB',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://www.electronics-tutorials.ws/amplifier/class-ab-amplifier.html',
+        note: 'Equilibrio entre eficiencia térmica y fidelidad eliminando la distorsión por cruce.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-amp-6',
+        section: 'Amplificadores de Audio DIY',
+        powerRating: '100 W – 1,000 W+ RMS · Alta Potencia / Alta Eficiencia',
+        title: 'Amplificadores Clase D',
+        resourceType: 'DATASHEET',
+        url: 'https://www.ti.com/lit/ds/symlink/tpa3116d2.pdf',
+        note: 'Conmutación PWM TPA3116 / IRS2092 con eficiencia >90% y filtro pasa-bajo LC de salida.',
+        createdBy: 'ADMIN',
+      },
+      // Apartado 2: Fuentes de Poder e Instrumentación (Home Lab)
+      {
+        id: 'diy-lab-1',
+        section: 'Fuentes de Poder e Instrumentación (Home Lab)',
+        powerRating: '0–30 V / 0–3 A · 90 W Max',
+        title: 'Fuente Regulable de Laboratorio (LM317 / LM723)',
+        resourceType: 'DATASHEET',
+        url: 'https://www.ti.com/lit/ds/symlink/lm317.pdf',
+        note: 'Regulación lineal de voltaje y limitación de corriente con protección térmica para banco de pruebas.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-lab-2',
+        section: 'Fuentes de Poder e Instrumentación (Home Lab)',
+        powerRating: '5 V / 9 V · Baja Potencia',
+        title: 'Probador Inteligente de Componentes (ESR / Transistores / Diodos)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.allaboutcircuits.com/textbook/semiconductors/chpt-4/meter-check-of-a-transistor-bjt/',
+        note: 'Identificación automática de pines, ganancia hFE, capacitancia y resistencia serie equivalente (ESR).',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-lab-3',
+        section: 'Fuentes de Poder e Instrumentación (Home Lab)',
+        powerRating: '3.3 V – 5 V USB · Instrumentación',
+        title: 'Osciloscopio Portátil y Analizador Lógico USB DIY',
+        resourceType: 'WEB_TOOL',
+        url: 'https://sigrok.org/wiki/Main_Page',
+        note: 'Captura y decodificación de protocolos I2C, SPI, UART y señales digitales con PulseView/sigrok.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-lab-4',
+        section: 'Fuentes de Poder e Instrumentación (Home Lab)',
+        powerRating: '0–150 W · Disipación Activa',
+        title: 'Carga Electrónica Variable (Dummy Load MOSFET)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://sound-au.com/project100.htm',
+        note: 'Prueba baterías y fuentes de alimentación controlando corriente constante con Op-Amp y MOSFET.',
+        createdBy: 'ADMIN',
+      },
+      // Apartado 3: Hogar Inteligente y Automatización ESP32
+      {
+        id: 'diy-home-1',
+        section: 'Hogar Inteligente y Automatización ESP32',
+        powerRating: '5 V – 12 V DC · Iluminación',
+        title: 'Control de Iluminación RGB Direccionable (WLED NeoPixel)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://kno.wled.ge/',
+        note: 'Efectos sincronizados por Wi-Fi, segmentos dinámicos e integración con domótica sobre tiras WS2812B.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-home-2',
+        section: 'Hogar Inteligente y Automatización ESP32',
+        powerRating: '110 V / 220 V AC · Medición No Invasiva',
+        title: 'Monitor de Consumo Eléctrico Hogar/Taller (SCT-013)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.openenergymonitor.org/electricity-monitoring/ct-sensors/interface-with-arduino.html',
+        note: 'Transformador de corriente tipo pinza SCT-013 para medir corriente RMS y potencia sin cortar cables.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-home-3',
+        section: 'Hogar Inteligente y Automatización ESP32',
+        powerRating: '12 V DC · Válvula Solenoide',
+        title: 'Detector de Fugas de Agua y Gas con Corte Automático',
+        resourceType: 'WEB_TOOL',
+        url: 'https://esphome.io/components/sensor/',
+        note: 'Sensores MQ-2/MQ-5 y sonda de inundación activando relé de válvula solenoide y alerta móvil.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-home-4',
+        section: 'Hogar Inteligente y Automatización ESP32',
+        powerRating: '5 V – 12 V DC · Seguridad',
+        title: 'Cerradura Biométrica y Control de Acceso RFID',
+        resourceType: 'WEB_TOOL',
+        url: 'https://randomnerdtutorials.com/security-access-using-mfrc522-rfid-reader-with-arduino/',
+        note: 'Lector RFID RC522 y sensor de huella digital controlando cerradura solenoide con registro de accesos.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-home-5',
+        section: 'Hogar Inteligente y Automatización ESP32',
+        powerRating: '5 V DC · Sensor ToF / Ultrasónico',
+        title: 'Asistente Ultrasónico / Láser ToF para Estacionamiento',
+        resourceType: 'WEB_TOOL',
+        url: 'https://learn.adafruit.com/adafruit-vl53l0x-micro-lidar-distance-sensor-breakout',
+        note: 'Semáforo visual de distancia precisa en garaje usando sensor láser VL53L0X o HC-SR04.',
+        createdBy: 'ADMIN',
+      },
+      // Apartado 4: Asistentes IA de Escritorio y Pantallas (Edge AI)
+      {
+        id: 'diy-ai-1',
+        section: 'Asistentes IA de Escritorio y Pantallas (Edge AI)',
+        powerRating: '5 V USB-C · Audio I2S + IA',
+        title: 'Compañero de Escritorio IA ("Desk Buddy" ESP32-S3)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://docs.espressif.com/projects/esp-sr/en/latest/esp32s3/getting_started/readme.html',
+        note: 'Micrófono MEMS INMP441, amplificador I2S MAX98357A y palabra de activación local en ESP32-S3.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-ai-2',
+        section: 'Asistentes IA de Escritorio y Pantallas (Edge AI)',
+        powerRating: '5 V DC · Interfaz Táctil TFT',
+        title: 'Panel Táctil Inteligente CYD (ESP32 2.8")',
+        resourceType: 'WEB_TOOL',
+        url: 'https://randomnerdtutorials.com/cheap-yellow-display-esp32-2432s028r/',
+        note: 'Dashboards gráficos interactivos con LVGL para controlar domótica, clima y telemetría táctil.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-ai-3',
+        section: 'Asistentes IA de Escritorio y Pantallas (Edge AI)',
+        powerRating: '3.3 V Batería · Deep Sleep µA',
+        title: 'Estación Meteorológica Ultra-Bajo Consumo (E-Paper)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://learn.adafruit.com/adafruit-eink-display-breakouts',
+        note: 'Pantalla de tinta electrónica de alto contraste con meses de autonomía por batería usando Deep Sleep.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-ai-4',
+        section: 'Asistentes IA de Escritorio y Pantallas (Edge AI)',
+        powerRating: '5 V DC · Streaming OV2640',
+        title: 'Cámara Inteligente y Visión Wi-Fi (ESP32-CAM)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://randomnerdtutorials.com/esp32-cam-video-streaming-face-recognition-arduino-ide/',
+        note: 'Transmisión MJPEG en red local, captura por movimiento e integración con modelos de visión Edge AI.',
+        createdBy: 'ADMIN',
+      },
+      // Apartado 5: Energías Renovables, Agro-Tech y Telemetría
+      {
+        id: 'diy-eco-1',
+        section: 'Energías Renovables, Agro-Tech y Telemetría',
+        powerRating: '6 V – 18 V DC · Panel + Servos',
+        title: 'Seguidor Solar Automático de Doble Eje (Solar Tracker)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://www.nrel.gov/research/re-solar.html',
+        note: 'Cuatro fotorresistencias LDR en puente diferencial orientando el panel solar en azimut y elevación.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-eco-2',
+        section: 'Energías Renovables, Agro-Tech y Telemetría',
+        powerRating: '12 V DC · Electroválvula / Bomba',
+        title: 'Sistema de Riego Automatizado y Nivel de Tanque',
+        resourceType: 'WEB_TOOL',
+        url: 'https://randomnerdtutorials.com/esp32-esp8266-relay-module-web-server-arduino-ide/',
+        note: 'Sensor capacitivo de suelo, flotador/ultrasonido de tanque y control con histéresis de electroválvula.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'diy-eco-3',
+        section: 'Energías Renovables, Agro-Tech y Telemetría',
+        powerRating: '3.3 V – 5 V · Alcance 1–10 km',
+        title: 'Telemetría Rural de Largo Alcance (LoRa / Meshtastic)',
+        resourceType: 'WEB_TOOL',
+        url: 'https://meshtastic.org/docs/introduction/',
+        note: 'Redes malladas fuera de cobertura celular para sensores agrícolas, estaciones remotas y mensajería.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+  {
+    categorySlug: 'proyectos-diy',
+    subtopic: 'Iluminación',
+    title: 'Guía Maestra de NeoPixel (WS2812B) e Iluminación RGB',
+    subtitle: 'Adafruit Learning System · DIY',
+    resourceType: 'TUTORIAL',
+    url: 'https://learn.adafruit.com/adafruit-neopixel-uberguide',
+    spineColor: '#EAB308',
+    summary: 'Cálculo de fuentes de corriente para tiras LED, capacitor de desacople, resistencia de datos y animaciones creativas.',
+    tags: 'diy, neopixel, ws2812b, rgb, luces, juegos, proyecto',
+    pedagogyTier: 'EXPLORER',
+    featured: true,
+    orderIndex: 2,
+  },
+  {
+    categorySlug: 'proyectos-diy',
+    subtopic: 'Fabricación 3D',
+    title: 'Diseño de Carcasas Electrónicas Impresas en 3D (PLA / PETG)',
+    subtitle: 'Prusa Knowledge Base · Fabricación Digital',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://help.prusa3d.com/category/3d-modeling_230',
+    spineColor: '#CA8A04',
+    summary: 'Tolerancias de +0.3 mm para puertos USB, insertos metálicos M3, ventilación y acabados duraderos para ferias STEM.',
+    tags: 'diy, impresion 3d, stl, pla, petg, carcasa, maker',
+    pedagogyTier: 'ALL',
+    featured: false,
+    orderIndex: 3,
+  },
+
+  // 14. Otras Categorías
+  {
+    categorySlug: 'otras-categorias',
+    subtopic: 'Electromedicina',
+    title: 'Norma IEC 60601 y Seguridad Eléctrica en Electromedicina',
+    subtitle: 'Instrumentación Biomédica · ECG y SpO₂',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.analog.com/en/solutions/healthcare.html',
+    spineColor: '#22D3EE',
+    summary: 'Aislamiento galvánico, corrientes de fuga admisibles, adquisición ECG PQRST, filtrado Notch 60 Hz y oximetría óptica.',
+    tags: 'electromedicina, ecg, spo2, iec 60601, aislamiento, biomedica',
+    pedagogyTier: 'ENGINEER',
+    featured: true,
+    orderIndex: 1,
+  },
+  {
+    categorySlug: 'otras-categorias',
+    subtopic: 'Energías Renovables y Agro Tech',
+    title: 'Sistemas Solares Fotovoltaicos y MPPT para Nodos Remotos',
+    subtitle: 'Agropecuaria Tech & Energía Limpia',
+    resourceType: 'WEB_TOOL',
+    url: 'https://www.nrel.gov/research/re-solar.html',
+    spineColor: '#06B6D4',
+    summary: 'Dimensionamiento de paneles solares, baterías LiFePO4, controladores MPPT y autonomía energética para estaciones agro-IoT.',
+    tags: 'solar, mppt, agropecuaria, renovables, baterias, autonomia',
+    pedagogyTier: 'MAKER',
+    featured: false,
+    orderIndex: 2,
+  },
+  {
+    categorySlug: 'otras-categorias',
+    subtopic: 'Electromedicina',
+    title: 'Bioinstrumentación y Electromedicina DIY',
+    subtitle: 'Adquisición de Bioseñales Clínicas · AD620, AD8232 y MAX30102',
+    resourceType: 'PDF_GUIDE',
+    url: 'https://www.analog.com/en/products/ad8232.html',
+    spineColor: '#14B8A6',
+    summary: 'Guía técnica educativa sobre amplificadores de instrumentación, captura ECG aislada, oximetría óptica SpO2 y filtrado digital Notch 50/60 Hz.',
+    tags: 'bioinstrumentacion, electromedicina, ad620, ina128, ecg, ad8232, spo2, max30102, filtro notch, biomedica',
+    pedagogyTier: 'ENGINEER',
+    featured: true,
+    orderIndex: 3,
+    chapters: [
+      {
+        id: 'bio-ch-1',
+        section: 'Adquisición de Bioseñales Clínicas',
+        powerRating: 'CMRR >100 dB · Alimentación Aislada',
+        title: 'Amplificadores de Instrumentación (AD620 / INA128)',
+        resourceType: 'DATASHEET',
+        url: 'https://www.analog.com/media/en/technical-documentation/data-sheets/ad620.pdf',
+        note: 'Ganancia programable por una sola resistencia, alta impedancia de entrada y rechazo en modo común.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'bio-ch-2',
+        section: 'Adquisición de Bioseñales Clínicas',
+        powerRating: '3.3 V Batería · Derivación ECG',
+        title: 'Electrocardiógrafo (ECG) con Módulo AD8232',
+        resourceType: 'WEB_TOOL',
+        url: 'https://learn.sparkfun.com/tutorials/ad8232-heart-rate-monitor-hookup-guide',
+        note: 'Colocación de electrodos, detección Lead-Off y registro seguro de ondas PQRST.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'bio-ch-3',
+        section: 'Adquisición de Bioseñales Clínicas',
+        powerRating: '1.8 V – 3.3 V I2C · LED Rojo + IR',
+        title: 'Pulsioxímetro SpO2 (MAX30102)',
+        resourceType: 'DATASHEET',
+        url: 'https://www.analog.com/en/products/max30102.html',
+        note: 'Fotopletismografía óptica, cálculo de relación R/IR y estimación de saturación arterial SpO2.',
+        createdBy: 'ADMIN',
+      },
+      {
+        id: 'bio-ch-4',
+        section: 'Adquisición de Bioseñales Clínicas',
+        powerRating: 'Rechazo 50/60 Hz · DSP / Activo',
+        title: 'Filtros Notch 50/60 Hz contra Ruido de Red',
+        resourceType: 'PDF_GUIDE',
+        url: 'https://www.ti.com/lit/an/slyt235/slyt235.pdf',
+        note: 'Atenuación selectiva de interferencia de línea eléctrica preservando el espectro diagnóstico del ECG.',
+        createdBy: 'ADMIN',
+      },
+    ],
+  },
+];
+
+export function buildDefaultChaptersForSeed(res: LibraryResourceSeed, idx: number): LibraryChapterSeed[] {
+  if (Array.isArray(res.chapters) && res.chapters.length > 0) {
+    return res.chapters;
+  }
+  const normalizedType: LibraryChapterSeed['resourceType'] =
+    res.resourceType === 'TUTORIAL' ? 'WEB_TOOL' : res.resourceType;
+  return [
+    {
+      id: `seed-${res.categorySlug}-${idx + 1}-ch1`,
+      title: `Capítulo Principal · ${res.title}`,
+      resourceType: normalizedType,
+      url: res.url,
+      note: res.subtitle,
+      createdBy: 'ADMIN',
+    },
+  ];
+}
+
+/**
+ * Seeder estrictamente idempotente: crea las 14 categorías base y sus recursos iniciales
+ * solo si aún no existen, preservando siempre cambios realizados desde /admin.
+ */
+export async function seedLibraryCatalog(client: PrismaClient) {
+  if (!(client as any).libraryCategory?.upsert) return;
+
+  const categoryIdBySlug = new Map<string, string>();
+
+  for (const cat of DEFAULT_LIBRARY_CATEGORIES) {
+    const saved = await client.libraryCategory.upsert({
+      where: { slug: cat.slug },
+      update: {},
+      create: {
+        slug: cat.slug,
+        name: cat.name,
+        description: cat.description,
+        defaultColor: cat.defaultColor,
+        orderIndex: cat.orderIndex,
+      },
+    });
+    // Actualizar nombres normalizados de categorías previamente sembradas sin sobrescribir renombres custom
+    if (cat.slug === 'robotica' && saved.name === 'Robótica Industrial y DIY') {
+      await client.libraryCategory.update({
+        where: { id: saved.id },
+        data: { name: 'Robótica' },
+      });
+    }
+    if (
+      saved.name === 'Iluminación y Audio' ||
+      saved.name === 'Iluminación y Audio DIY'
+    ) {
+      await client.libraryCategory.update({
+        where: { id: saved.id },
+        data: { name: 'Iluminación' },
+      });
+    }
+    categoryIdBySlug.set(cat.slug, saved.id);
+  }
+
+  if (!(client as any).libraryResource?.findFirst) return;
+
+  // Limpieza idempotente: remover libros estáticos anteriores bajo la categoría 'datasheets'
+  // (ahora opera como Dashboard Buscador Inteligente de Componentes y Módulos)
+  const datasheetsCatId = categoryIdBySlug.get('datasheets');
+  if (datasheetsCatId && (client as any).libraryResource?.deleteMany) {
+    await client.libraryResource.deleteMany({
+      where: { categoryId: datasheetsCatId },
+    });
+  }
+
+  // Normalizar subtema heredado "Iluminación y Audio" -> "Iluminación" en recursos existentes
+  if ((client as any).libraryResource?.updateMany) {
+    await client.libraryResource.updateMany({
+      where: { subtopic: { in: ['Iluminación y Audio', 'Iluminación y Audio DIY'] } },
+      data: { subtopic: 'Iluminación' },
+    });
+  }
+
+  for (let i = 0; i < DEFAULT_LIBRARY_RESOURCES.length; i++) {
+    const res = DEFAULT_LIBRARY_RESOURCES[i];
+    const categoryId = categoryIdBySlug.get(res.categorySlug);
+    if (!categoryId) continue;
+
+    const defaultChapters = buildDefaultChaptersForSeed(res, i);
+
+    const existing = await client.libraryResource.findFirst({
+      where: { categoryId, title: res.title },
+      select: { id: true, chapters: true },
+    });
+
+    if (!existing) {
+      await client.libraryResource.create({
+        data: {
+          categoryId,
+          subtopic: res.subtopic || null,
+          title: res.title,
+          subtitle: res.subtitle || null,
+          resourceType: res.resourceType,
+          url: res.url,
+          spineColor: res.spineColor,
+          summary: res.summary,
+          tags: res.tags,
+          pedagogyTier: res.pedagogyTier,
+          featured: Boolean(res.featured),
+          orderIndex: res.orderIndex,
+          chapters: defaultChapters as any,
+        },
+      });
+    } else {
+      const existingChapters = Array.isArray(existing.chapters)
+        ? (existing.chapters as any[])
+        : [];
+      const existingIds = new Set(existingChapters.map((c) => c?.id));
+      const missingDefaults = defaultChapters.filter((d) => !existingIds.has(d.id));
+      if (existingChapters.length === 0 || missingDefaults.length > 0) {
+        await client.libraryResource.update({
+          where: { id: existing.id },
+          data: { chapters: [...existingChapters, ...missingDefaults] as any },
+        });
+      }
+    }
+  }
+}

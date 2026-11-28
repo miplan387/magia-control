@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Box, CircularProgress, Typography, Paper, Button } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import { useAuth } from '../context/AuthContext';
@@ -14,7 +14,8 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requireAdmin = false,
 }) => {
-  const { session, user, loading } = useAuth();
+  const { isAuthenticated, user, loading } = useAuth();
+  const navigate = useNavigate();
 
   if (loading) {
     return (
@@ -25,20 +26,20 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           minHeight: '100vh',
-          backgroundColor: '#0A1128',
+          backgroundColor: 'transparent',
           gap: 2,
         }}
       >
         <Logo size="medium" />
-        <CircularProgress sx={{ color: '#00D4FF' }} />
+        <CircularProgress color="primary" />
         <Typography variant="body2" color="text.secondary">
-          Verificando sesión en Control-MagIA...
+          Verificando sesión en MagIA-Control...
         </Typography>
       </Box>
     );
   }
 
-  if (!session) {
+  if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
 
@@ -50,7 +51,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           minHeight: '100vh',
-          backgroundColor: '#0A1128',
+          backgroundColor: 'background.default',
           p: 3,
         }}
       >
@@ -60,21 +61,21 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
             maxWidth: 480,
             textAlign: 'center',
             borderRadius: 3,
-            backgroundColor: '#121C3B',
             border: '1px solid rgba(255, 0, 229, 0.3)',
           }}
         >
-          <LockIcon sx={{ fontSize: 56, color: '#FF00E5', mb: 2 }} />
+          <LockIcon sx={{ fontSize: 56, color: 'secondary.main', mb: 2 }} />
           <Typography variant="h5" fontWeight={700} gutterBottom>
             Acceso Restringido
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            El panel de administración es accesible exclusivamente para usuarios con rol de <strong>Administrador</strong>.
+            El panel de administración es accesible exclusivamente para usuarios con rol de{' '}
+            <strong>Administrador</strong>.
           </Typography>
           <Button
             variant="contained"
             color="primary"
-            onClick={() => (window.location.href = '/')}
+            onClick={() => navigate('/dashboard')}
           >
             Volver al Inicio
           </Button>

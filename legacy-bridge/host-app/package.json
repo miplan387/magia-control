@@ -1,0 +1,29 @@
+{
+  "name": "control-magia-lpt-host",
+  "version": "1.0.0",
+  "description": "App Host Electron + Node.js de Control-MagIA para controlar el puerto paralelo LPT vía WebSocket local (:9876).",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.controlmagia.lpthost",
+    "productName": "Control-MagIA LPT Bridge",
+    "win": {
+      "target": ["nsis"]
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Development"
+    }
+  }
+}

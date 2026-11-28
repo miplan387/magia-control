@@ -1,0 +1,32 @@
+/* Estilización MagIA-Control para Blockly */
+.control-magia-blockly .blocklyToolboxDiv {
+  border-right: 1px solid rgba(0, 212, 255, 0.16);
+  padding: 8px 4px;
+}
+
+.control-magia-blockly .blocklyTreeRow {
+  border-radius: 8px;
+  margin: 3px 6px;
+  padding: 6px 10px !important;
+  height: auto !important;
+  line-height: 24px !important;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.control-magia-blockly .blocklyTreeRow:hover {
+  transform: translateX(2px);
+}
+
+.control-magia-blockly .blocklyTreeLabel {
+  font-family: "Inter", "Roboto", sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.control-magia-blockly .blocklyMainBackground {
+  stroke: none !important;
+}
+
+.control-magia-blockly .blocklyFlyoutBackground {
+  fill-opacity: 0.96 !important;
+}

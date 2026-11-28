@@ -1,170 +1,133 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import type { Session, User as SupabaseUser } from '@supabase/supabase-js';
-import { supabase } from '../lib/supabase';
+import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { apiRequest, getStoredToken } from '../lib/api';
+import type { DbUser } from '../lib/api';
 
-export interface DbUser {
-  id: string;
-  email: string;
-  name?: string;
-  role: 'user' | 'admin';
-  supabaseId?: string;
+interface AuthResponse {
+  message?: string;
+  user: DbUser;
+  token?: string;
+  access_token?: string;
 }
 
 interface AuthContextType {
   user: DbUser | null;
-  supabaseUser: SupabaseUser | null;
-  session: Session | null;
   token: string | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, name?: string) => Promise<void>;
-  signInWithGoogle: () => Promise<void>;
-  signOut: () => Promise<void>;
-  resetPassword: (email: string) => Promise<void>;
-  syncWithBackend: (sessionToken: string, sbUser: SupabaseUser) => Promise<DbUser>;
+  isAuthenticated: boolean;
+  login: (email: string, password: string) => Promise<DbUser>;
+  register: (name: string, email: string, password: string) => Promise<DbUser>;
+  logout: () => void;
+  refreshUser: () => Promise<void>;
+  updateProfileName: (name: string) => Promise<DbUser>;
 }
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
 export const useAuth = () => useContext(AuthContext);
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+function readCachedUser(): DbUser | null {
+  try {
+    const raw = localStorage.getItem('user');
+    return raw ? (JSON.parse(raw) as DbUser) : null;
+  } catch {
+    return null;
+  }
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [session, setSession] = useState<Session | null>(null);
-  const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null);
-  const [user, setUser] = useState<DbUser | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => getStoredToken());
+  const [user, setUser] = useState<DbUser | null>(() => readCachedUser());
   const [loading, setLoading] = useState<boolean>(true);
 
-  const syncWithBackend = async (sessionToken: string, sbUser: SupabaseUser): Promise<DbUser> => {
-    try {
-      const response = await fetch(`${API_URL}/users/sync`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${sessionToken}`,
-        },
-        body: JSON.stringify({
-          supabaseId: sbUser.id,
-          email: sbUser.email,
-          name: sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0],
-        }),
-      });
-
-      if (response.ok) {
-        const dbUserData: DbUser = await response.json();
-        setUser(dbUserData);
-        return dbUserData;
-      }
-    } catch (error) {
-      console.warn('Backend sync warning:', error);
-    }
-
-    // Fallback si la BD backend aún no está respondiendo
-    const fallbackUser: DbUser = {
-      id: sbUser.id,
-      email: sbUser.email || '',
-      name: sbUser.user_metadata?.full_name || sbUser.email?.split('@')[0],
-      role: sbUser.user_metadata?.role || 'user',
-      supabaseId: sbUser.id,
-    };
-    setUser(fallbackUser);
-    return fallbackUser;
-  };
-
-  useEffect(() => {
-    // Escuchar estado de autenticación en Supabase
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setSupabaseUser(session?.user ?? null);
-      if (session?.access_token && session.user) {
-        setToken(session.access_token);
-        syncWithBackend(session.access_token, session.user);
-      }
-      setLoading(false);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      setSession(session);
-      setSupabaseUser(session?.user ?? null);
-      if (session?.access_token && session.user) {
-        setToken(session.access_token);
-        await syncWithBackend(session.access_token, session.user);
-      } else {
-        setToken(null);
-        setUser(null);
-      }
-      setLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
+  const clearSession = useCallback(() => {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('user');
+    setToken(null);
+    setUser(null);
   }, []);
 
-  const signIn = async (email: string, password: string) => {
-    setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
+  const refreshUser = useCallback(async () => {
+    const currentToken = getStoredToken();
+    if (!currentToken) {
+      clearSession();
       setLoading(false);
-      throw error;
+      return;
     }
-  };
 
-  const signUp = async (email: string, password: string, name?: string) => {
-    setLoading(true);
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { full_name: name },
-      },
-    });
-    if (error) {
+    try {
+      const profile = await apiRequest<DbUser>('/users/me');
+      setToken(currentToken);
+      setUser(profile);
+      localStorage.setItem('user', JSON.stringify(profile));
+    } catch {
+      clearSession();
+    } finally {
       setLoading(false);
-      throw error;
     }
+  }, [clearSession]);
+
+  useEffect(() => {
+    refreshUser();
+  }, [refreshUser]);
+
+  const persistSession = (data: AuthResponse): DbUser => {
+    const authToken = data.token || data.access_token;
+    if (!authToken) {
+      throw new Error('El servidor no devolvió un token de acceso válido.');
+    }
+    localStorage.setItem('access_token', authToken);
+    localStorage.setItem('user', JSON.stringify(data.user));
+    setToken(authToken);
+    setUser(data.user);
+    return data.user;
   };
 
-  const signInWithGoogle = async () => {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: window.location.origin,
-      },
+  const login = async (email: string, password: string): Promise<DbUser> => {
+    const data = await apiRequest<AuthResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: email.trim(), password }),
     });
-    if (error) throw error;
+    return persistSession(data);
   };
 
-  const signOut = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    setSession(null);
-    setToken(null);
-  };
-
-  const resetPassword = async (email: string) => {
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
+  const register = async (
+    name: string,
+    email: string,
+    password: string,
+  ): Promise<DbUser> => {
+    const data = await apiRequest<AuthResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name: name.trim(), email: email.trim(), password }),
     });
-    if (error) throw error;
+    return persistSession(data);
+  };
+
+  const updateProfileName = async (name: string): Promise<DbUser> => {
+    const updated = await apiRequest<DbUser>('/users/me', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    setUser(updated);
+    localStorage.setItem('user', JSON.stringify(updated));
+    return updated;
+  };
+
+  const logout = () => {
+    clearSession();
   };
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        supabaseUser,
-        session,
         token,
         loading,
-        signIn,
-        signUp,
-        signInWithGoogle,
-        signOut,
-        resetPassword,
-        syncWithBackend,
+        isAuthenticated: Boolean(token && user),
+        login,
+        register,
+        logout,
+        refreshUser,
+        updateProfileName,
       }}
     >
       {children}
