@@ -4,9 +4,9 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { execFile } from 'child_process';
-import { mkdtemp, rm, writeFile, readdir, readFile } from 'fs/promises';
+import { mkdtemp, rm, writeFile, readdir, readFile, readlink } from 'fs/promises';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { promisify } from 'util';
 import { BoardType, Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -84,9 +84,108 @@ function resolveBoardTarget(
   return { fqbn: BOARD_FQBN.ESP32, family: 'ESP32', label: 'ESP32 DevKit V1' };
 }
 
+export interface SystemSerialPort {
+  path: string;
+  label: string;
+  vendorHint: string;
+}
+
+const SAFE_SERIAL_NODE_RE = /^(ttyUSB\d+|ttyACM\d+|cu\.usb[A-Za-z0-9._-]+)$/;
+const SAFE_SERIAL_PATH_RE = /^\/dev\/(ttyUSB\d+|ttyACM\d+|cu\.usb[A-Za-z0-9._-]+)$/;
+
+function inferSerialVendorHint(rawName: string): string {
+  const lower = rawName.toLowerCase();
+  if (/ch340|ch341|1a86|wch|qinheng/.test(lower)) {
+    return 'WCH CH340/CH341 (ESP8266 NodeMCU v3 / clones Arduino)';
+  }
+  if (/cp210|10c4|silicon[_ -]?labs/.test(lower)) {
+    return 'Silicon Labs CP2102/CP2104 (ESP32 DevKit / NodeMCU v2)';
+  }
+  if (/ftdi|ft232|0403/.test(lower)) {
+    return 'FTDI FT232R';
+  }
+  if (/espressif|303a|usb[_ -]?jtag|esp32/.test(lower)) {
+    return 'Espressif USB Nativo (ESP32-S2/S3/C3)';
+  }
+  if (/arduino|2341|2a03/.test(lower)) {
+    return 'Arduino Oficial';
+  }
+  if (/stm32|stmicro|0483|stlink|maple/.test(lower)) {
+    return 'STM32 / STMicroelectronics';
+  }
+  if (/ttyacm|cu\.usbmodem/.test(lower)) {
+    return 'USB CDC (Arduino / STM32 / ESP32 Nativo)';
+  }
+  if (/ttyusb|cu\.usbserial/.test(lower)) {
+    return 'Conversor USB-Serial (CH340 / CP210x / FTDI)';
+  }
+  return 'Dispositivo USB-Serial';
+}
+
+function cleanByIdLabel(entry: string): string {
+  return entry
+    .replace(/^usb-/i, '')
+    .replace(/-if\d+(?:-port\d+)?$/i, '')
+    .replace(/_/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
 @Injectable()
 export class ProjectsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Lista puertos seriales USB del sistema operativo usando únicamente fs/promises
+   * (sin child_process ni ejecución de shell — OWASP safe).
+   */
+  async listSystemSerialPorts(): Promise<SystemSerialPort[]> {
+    const portsByPath = new Map<string, SystemSerialPort>();
+
+    // 1. Inspeccionar enlaces descriptivos en /dev/serial/by-id (Linux)
+    try {
+      const byIdDir = '/dev/serial/by-id';
+      const entries = await readdir(byIdDir);
+      for (const entry of entries) {
+        if (!entry || entry.startsWith('.')) continue;
+        try {
+          const target = await readlink(join(byIdDir, entry));
+          const resolvedPath = resolve(byIdDir, target);
+          if (!SAFE_SERIAL_PATH_RE.test(resolvedPath)) continue;
+
+          portsByPath.set(resolvedPath, {
+            path: resolvedPath,
+            label: cleanByIdLabel(entry) || resolvedPath.replace('/dev/', ''),
+            vendorHint: inferSerialVendorHint(entry),
+          });
+        } catch {
+          // Ignorar enlace simbólico roto o sin permisos
+        }
+      }
+    } catch {
+      // /dev/serial/by-id no existe en macOS/Windows o sin dispositivos USB conectados
+    }
+
+    // 2. Inspeccionar nodos directos /dev/ttyUSB*, /dev/ttyACM*, /dev/cu.usb*
+    try {
+      const devEntries = await readdir('/dev');
+      for (const node of devEntries) {
+        if (!SAFE_SERIAL_NODE_RE.test(node)) continue;
+        const fullPath = `/dev/${node}`;
+        if (!portsByPath.has(fullPath)) {
+          portsByPath.set(fullPath, {
+            path: fullPath,
+            label: node,
+            vendorHint: inferSerialVendorHint(node),
+          });
+        }
+      }
+    } catch {
+      // Entorno sin /dev (ej. Windows) -> devolver arreglo vacío limpio
+    }
+
+    return Array.from(portsByPath.values()).sort((a, b) => a.path.localeCompare(b.path));
+  }
 
   async create(userId: string, dto: CreateProjectDto) {
     return this.prisma.project.create({
@@ -308,8 +407,19 @@ export class ProjectsService {
         logs: [stdout, stderr].filter(Boolean).join('\n').split('\n').slice(0, 60),
       };
     } catch (err: any) {
-      // Si arduino-cli no está instalado (ENOENT), degradar limpiamente a modo estático verificado
-      if (err?.code === 'ENOENT') {
+      const compilerErr = String(err?.stderr || err?.message || 'Error de compilación');
+      const isEnvOrMissingCore =
+        err?.code === 'ENOENT' ||
+        /platform\s+['"]?[^'"]+['"]?\s+is not installed|invalid path creating config dir|read-only file system|permission denied/i.test(
+          compilerErr,
+        );
+
+      // Si arduino-cli no está instalado, falta el core de la placa o el entorno es solo lectura, degradar limpiamente a modo estático verificado
+      if (isEnvOrMissingCore) {
+        const reason =
+          err?.code === 'ENOENT'
+            ? 'arduino-cli no detectado en este servidor.'
+            : `arduino-cli sin core instalado o sin acceso de configuración para ${fqbn}.`;
         return {
           success: true,
           mode: 'static-verified',
@@ -319,7 +429,7 @@ export class ProjectsService {
           errors: [],
           warnings: [
             ...warnings,
-            `arduino-cli no detectado en este servidor. Código validado estáticamente; puedes compilar localmente con: arduino-cli compile --fqbn ${fqbn}`,
+            `${reason} Código validado estáticamente; puedes compilar localmente con: arduino-cli compile --fqbn ${fqbn}`,
           ],
           logs: [
             `[MagIA-Control Verifier] Sintaxis C++ validada correctamente para ${target.label} (${fqbn}).`,
@@ -329,7 +439,6 @@ export class ProjectsService {
         };
       }
 
-      const compilerErr = String(err?.stderr || err?.message || 'Error de compilación');
       return {
         success: false,
         mode: 'arduino-cli',

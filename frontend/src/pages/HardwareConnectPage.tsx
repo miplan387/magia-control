@@ -6,6 +6,7 @@ import {
   Chip,
   CircularProgress,
   FormControl,
+  FormControlLabel,
   Grid,
   InputLabel,
   MenuItem,
@@ -30,14 +31,17 @@ import TerminalRoundedIcon from '@mui/icons-material/TerminalRounded';
 import BuildCircleRoundedIcon from '@mui/icons-material/BuildCircleRounded';
 import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded';
 import ExtensionRoundedIcon from '@mui/icons-material/ExtensionRounded';
+import RadarRoundedIcon from '@mui/icons-material/RadarRounded';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DashboardLayout } from '../components/DashboardLayout';
-import { billingApi, projectsApi } from '../lib/api';
+import { apiRequest, billingApi, projectsApi } from '../lib/api';
 import { useIdeWorkspace } from '../context/IdeWorkspaceContext';
 import { BOARD_PROFILE_LIST, findBoardPin } from '../lib/boardProfiles';
 import type { BoardProfile, BoardProfileId } from '../lib/boardProfiles';
 
 const LPT_ADDRESSES = ['0x378', '0x278', '0x3BC'];
+const HW_AUTO_DETECT_STORAGE_KEY = 'magia_hw_auto_detect';
 
 const BOARD_PROFILE_FQBN: Record<BoardProfileId, string> = {
   esp8266_nodemcu: 'esp8266:esp8266:nodemcuv2',
@@ -70,30 +74,125 @@ interface SerialPortLike {
   removeEventListener?: (type: string, listener: EventListener) => void;
 }
 
-function getUsbPortLabel(port: SerialPortLike): string {
+interface NavigatorSerialLike {
+  requestPort: () => Promise<SerialPortLike>;
+  getPorts: () => Promise<SerialPortLike[]>;
+  addEventListener?: (type: 'connect' | 'disconnect', listener: EventListener) => void;
+  removeEventListener?: (type: 'connect' | 'disconnect', listener: EventListener) => void;
+}
+
+interface SystemSerialPort {
+  path: string;
+  label: string;
+  vendorHint: string;
+}
+
+interface UsbChipInfo {
+  shortChip: string;
+  vendorName: string;
+  boardHint: string;
+  vidHex?: string;
+  pidHex?: string;
+}
+
+function identifyUsbChip(port: SerialPortLike): UsbChipInfo {
   try {
     const info = port.getInfo?.();
-    if (info?.usbVendorId !== undefined && info?.usbProductId !== undefined) {
-      const vid = info.usbVendorId.toString(16).toUpperCase().padStart(4, '0');
-      const pid = info.usbProductId.toString(16).toUpperCase().padStart(4, '0');
-      const chipHint =
-        vid === '1A86'
-          ? 'CH340/CH341'
-          : vid === '10C4'
-            ? 'CP210x'
-            : vid === '0403'
-              ? 'FTDI'
-              : vid === '2341'
-                ? 'Arduino'
-                : vid === '303A'
-                  ? 'Espressif USB'
-                  : 'USB-Serial';
-      return `${chipHint} (${vid}:${pid})`;
+    if (info?.usbVendorId !== undefined) {
+      const vid = info.usbVendorId;
+      const vidHex = vid.toString(16).toUpperCase().padStart(4, '0');
+      const pidHex =
+        info.usbProductId !== undefined
+          ? info.usbProductId.toString(16).toUpperCase().padStart(4, '0')
+          : '0000';
+
+      if (vid === 0x1a86) {
+        return {
+          shortChip: 'CH340',
+          vendorName: 'WCH CH340/CH341',
+          boardHint: 'ESP8266 NodeMCU v3 / clones Arduino',
+          vidHex,
+          pidHex,
+        };
+      }
+      if (vid === 0x10c4) {
+        return {
+          shortChip: 'CP210x',
+          vendorName: 'Silicon Labs CP2102/CP2104',
+          boardHint: 'ESP32 DevKit / NodeMCU v2',
+          vidHex,
+          pidHex,
+        };
+      }
+      if (vid === 0x0403) {
+        return {
+          shortChip: 'FTDI',
+          vendorName: 'FTDI FT232R',
+          boardHint: 'Conversor USB-TTL FTDI',
+          vidHex,
+          pidHex,
+        };
+      }
+      if (vid === 0x303a) {
+        return {
+          shortChip: 'Espressif USB',
+          vendorName: 'Espressif USB Nativo (ESP32-S2/S3/C3)',
+          boardHint: 'ESP32-S2 / ESP32-S3 / ESP32-C3',
+          vidHex,
+          pidHex,
+        };
+      }
+      if (vid === 0x2341 || vid === 0x2a03) {
+        return {
+          shortChip: 'Arduino',
+          vendorName: 'Arduino Oficial',
+          boardHint: 'Arduino UNO / Mega / Nano',
+          vidHex,
+          pidHex,
+        };
+      }
+      if (vid === 0x0483) {
+        return {
+          shortChip: 'STM32',
+          vendorName: 'STM32 / STMicroelectronics',
+          boardHint: 'STM32 BluePill / Nucleo',
+          vidHex,
+          pidHex,
+        };
+      }
+
+      return {
+        shortChip: 'USB-Serial',
+        vendorName: `Dispositivo USB (${vidHex}:${pidHex})`,
+        boardHint: 'Puerto serial USB genérico',
+        vidHex,
+        pidHex,
+      };
     }
   } catch {
     // ignore getInfo errors
   }
-  return 'Puerto USB-Serial';
+  return {
+    shortChip: 'USB-Serial',
+    vendorName: 'Puerto USB-Serial',
+    boardHint: 'Dispositivo serial',
+  };
+}
+
+function getUsbPortLabel(port: SerialPortLike): string {
+  const chip = identifyUsbChip(port);
+  return chip.vidHex ? `${chip.shortChip} (${chip.vidHex}:${chip.pidHex})` : chip.shortChip;
+}
+
+function getShortChipFromSystemPort(port: SystemSerialPort): string {
+  const text = `${port.vendorHint} ${port.label}`.toLowerCase();
+  if (text.includes('ch340') || text.includes('ch341') || text.includes('1a86')) return 'CH340';
+  if (text.includes('cp210') || text.includes('10c4')) return 'CP210x';
+  if (text.includes('ftdi') || text.includes('ft232') || text.includes('0403')) return 'FTDI';
+  if (text.includes('espressif') || text.includes('303a')) return 'Espressif USB';
+  if (text.includes('arduino') || text.includes('2341')) return 'Arduino';
+  if (text.includes('stm32') || text.includes('0483')) return 'STM32';
+  return 'USB-Serial';
 }
 
 function buildBoardGpioControls(
@@ -227,6 +326,18 @@ export const HardwareConnectPage: React.FC = () => {
   const [serialConnected, setSerialConnected] = useState(false);
   const [serialConnecting, setSerialConnecting] = useState(false);
   const [serialPortLabel, setSerialPortLabel] = useState('');
+  const [autoDetectModule, setAutoDetectModule] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(HW_AUTO_DETECT_STORAGE_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [scanningUsb, setScanningUsb] = useState(false);
+  const [systemSerialPorts, setSystemSerialPorts] = useState<SystemSerialPort[]>([]);
+  const [detectedChipInfo, setDetectedChipInfo] = useState<UsbChipInfo | null>(null);
+  const [authorizedPortsCount, setAuthorizedPortsCount] = useState<number>(0);
+
   const serialPortRef = useRef<SerialPortLike | null>(null);
   const serialWriterRef = useRef<WritableStreamDefaultWriter<string> | null>(null);
   const serialReaderRef = useRef<ReadableStreamDefaultReader<string> | null>(null);
@@ -234,6 +345,8 @@ export const HardwareConnectPage: React.FC = () => {
   const readableStreamClosedRef = useRef<Promise<void> | null>(null);
   const activeBaudRateRef = useRef<number>(115200);
   const disconnectListenerRef = useRef<(() => void) | null>(null);
+  const manualDisconnectRef = useRef<boolean>(false);
+  const serialConnectingRef = useRef<boolean>(false);
 
   // Estado BLE
   const [bleConnected, setBleConnected] = useState(false);
@@ -519,12 +632,134 @@ export const HardwareConnectPage: React.FC = () => {
 
       await port.open({ baudRate: targetBaudRate });
       attachSerialStreams(port, targetBaudRate);
+      setDetectedChipInfo(identifyUsbChip(port));
       appendLog(
         `[USB Serial] Conectado a ${getUsbPortLabel(port)} a ${targetBaudRate} baudios · Placa activa: ${boardProfile.name}.`,
       );
     },
     [appendLog, attachSerialStreams, boardProfile.name, boardProfile.shortName, safeCloseSerialPort],
   );
+
+  // Escaneo automático de puertos/chips USB (Web Serial getPorts + GET /projects/serial-ports)
+  const scanUsbModules = useCallback(
+    async (allowAutoReconnect: boolean, triggerReason: 'mount' | 'event' | 'manual') => {
+      setScanningUsb(true);
+      try {
+        const nav = navigator as unknown as { serial?: NavigatorSerialLike };
+
+        // 1. Consultar puertos del sistema operativo en backend (fs.promises seguro)
+        const osPorts = await apiRequest<SystemSerialPort[]>('/projects/serial-ports').catch(
+          () => [] as SystemSerialPort[],
+        );
+        setSystemSerialPorts(Array.isArray(osPorts) ? osPorts : []);
+
+        // 2. Consultar puertos previamente autorizados en el navegador
+        const authorizedPorts: SerialPortLike[] = nav.serial?.getPorts
+          ? await nav.serial.getPorts().catch(() => [])
+          : [];
+        setAuthorizedPortsCount(authorizedPorts.length);
+
+        if (authorizedPorts.length > 0) {
+          const primaryChip = identifyUsbChip(authorizedPorts[0]);
+          setDetectedChipInfo(primaryChip);
+          const osPathHint = osPorts[0]?.path ? ` · ${osPorts[0].path}` : '';
+          appendLog(
+            `[Auto-Detección] Módulo detectado: ${primaryChip.vendorName} (${primaryChip.boardHint})${osPathHint} · Puertos autorizados: ${authorizedPorts.length}.`,
+          );
+
+          // Reconexión automática si existe exactamente 1 puerto autorizado libre y no fue desconectado manualmente
+          if (
+            allowAutoReconnect &&
+            authorizedPorts.length === 1 &&
+            !serialPortRef.current &&
+            !serialConnectingRef.current &&
+            !manualDisconnectRef.current
+          ) {
+            const candidate = authorizedPorts[0];
+            const isLocked = Boolean(candidate.readable?.locked || candidate.writable?.locked);
+            if (!isLocked) {
+              serialConnectingRef.current = true;
+              setSerialConnecting(true);
+              try {
+                await openOrReuseSerialPort(candidate, baudRate);
+                appendLog(
+                  `[Auto-Detección] Reconectado automáticamente a ${primaryChip.shortChip}${osPathHint} (${baudRate} bps).`,
+                );
+              } catch (err: unknown) {
+                buildSerialErrorDiagnostics(err).forEach((line) => appendLog(line));
+              } finally {
+                serialConnectingRef.current = false;
+                setSerialConnecting(false);
+              }
+            }
+          }
+        } else {
+          if (!serialPortRef.current) {
+            setDetectedChipInfo(null);
+          }
+          if (osPorts.length > 0) {
+            const summary = osPorts
+              .map((p) => `${getShortChipFromSystemPort(p)} (${p.path})`)
+              .join(', ');
+            appendLog(
+              `[Auto-Detección] Puerto(s) del sistema detectado(s): ${summary}. Pulsa "Buscar y Conectar Puerto USB" la primera vez para autorizarlo en el navegador.`,
+            );
+          } else if (triggerReason === 'manual') {
+            appendLog('[Auto-Detección] No se detectaron módulos USB-Serial conectados actualmente.');
+          }
+        }
+      } finally {
+        setScanningUsb(false);
+      }
+    },
+    [appendLog, baudRate, openOrReuseSerialPort],
+  );
+
+  // Escaneo automático y listeners navigator.serial (connect/disconnect) solo cuando autoDetectModule === true
+  useEffect(() => {
+    if (!autoDetectModule) {
+      return;
+    }
+
+    const nav = navigator as unknown as { serial?: NavigatorSerialLike };
+    void scanUsbModules(true, 'mount');
+
+    const handleUsbConnectEvent = () => {
+      manualDisconnectRef.current = false;
+      appendLog('[Auto-Detección] Nuevo dispositivo USB enchufado — escaneando puertos...');
+      void scanUsbModules(true, 'event');
+    };
+
+    const handleUsbDisconnectEvent = () => {
+      appendLog('[Auto-Detección] Dispositivo USB desconectado — actualizando estado de puertos...');
+      void scanUsbModules(false, 'event');
+    };
+
+    nav.serial?.addEventListener?.('connect', handleUsbConnectEvent);
+    nav.serial?.addEventListener?.('disconnect', handleUsbDisconnectEvent);
+
+    return () => {
+      nav.serial?.removeEventListener?.('connect', handleUsbConnectEvent);
+      nav.serial?.removeEventListener?.('disconnect', handleUsbDisconnectEvent);
+    };
+  }, [autoDetectModule, appendLog, scanUsbModules]);
+
+  const handleToggleAutoDetect = (enabled: boolean) => {
+    setAutoDetectModule(enabled);
+    try {
+      localStorage.setItem(HW_AUTO_DETECT_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+    if (enabled) {
+      manualDisconnectRef.current = false;
+      appendLog('[Auto-Detección] Activada (ON) — escaneo automático USB y reconexión habilitados.');
+    } else {
+      appendLog(
+        '[Auto-Detección] Desactivada (OFF — Modo Manual). Selecciona tu placa y pulsa "Buscar y Conectar Puerto USB".',
+      );
+    }
+  };
 
   // Ciclo de vida: licencia, detección extensión LPT, beforeunload y limpieza al desmontar /hardware
   useEffect(() => {
@@ -562,20 +797,24 @@ export const HardwareConnectPage: React.FC = () => {
 
   // 1. Conectar USB (Web Serial API) con openOrReuseSerialPort
   const handleConnectSerial = async () => {
-    const nav = navigator as unknown as {
-      serial?: {
-        requestPort: () => Promise<SerialPortLike>;
-        getPorts?: () => Promise<SerialPortLike[]>;
-      };
-    };
+    const nav = navigator as unknown as { serial?: NavigatorSerialLike };
     if (!nav.serial) {
       setSnackbar('Tu navegador no soporta Web Serial API. Usa Google Chrome o Microsoft Edge.');
       return;
     }
+    manualDisconnectRef.current = false;
+    serialConnectingRef.current = true;
     setSerialConnecting(true);
     try {
       const port = await nav.serial.requestPort();
       await openOrReuseSerialPort(port, baudRate);
+      setDetectedChipInfo(identifyUsbChip(port));
+      if (autoDetectModule) {
+        const osPorts = await apiRequest<SystemSerialPort[]>('/projects/serial-ports').catch(
+          () => [] as SystemSerialPort[],
+        );
+        setSystemSerialPorts(Array.isArray(osPorts) ? osPorts : []);
+      }
       setSnackbar(`USB conectado (${boardProfile.shortName}) a ${baudRate} bps.`);
     } catch (err: unknown) {
       const diagLines = buildSerialErrorDiagnostics(err);
@@ -586,11 +825,13 @@ export const HardwareConnectPage: React.FC = () => {
           : 'No se pudo abrir el puerto USB. Revisa el diagnóstico en el Monitor Serial.',
       );
     } finally {
+      serialConnectingRef.current = false;
       setSerialConnecting(false);
     }
   };
 
   const handleDisconnectSerial = async () => {
+    manualDisconnectRef.current = true;
     await safeCloseSerialPort(undefined, false);
     setSnackbar('Puerto USB desconectado y liberado.');
   };
@@ -1057,16 +1298,160 @@ export const HardwareConnectPage: React.FC = () => {
             >
               {tab === 'usb' && (
                 <>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-                    <Typography variant="h6" fontWeight={800}>
-                      Conexión USB — Web Serial API
-                    </Typography>
-                    <Chip
-                      size="small"
-                      color={serialConnected ? 'success' : 'default'}
-                      label={serialConnected ? `Conectado (${baudRate} bps)` : 'Desconectado'}
-                    />
+                  {/* Barra superior USB con interruptor Auto-Detección de Módulo (ON / OFF) */}
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 1,
+                      pb: 1,
+                      borderBottom: '1px solid',
+                      borderColor: 'divider',
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                      <Typography variant="h6" fontWeight={800}>
+                        Conexión USB — Web Serial API
+                      </Typography>
+                      <Chip
+                        size="small"
+                        color={serialConnected ? 'success' : 'default'}
+                        label={serialConnected ? `Conectado (${baudRate} bps)` : 'Desconectado'}
+                      />
+                    </Box>
+
+                    <Tooltip
+                      title={
+                        autoDetectModule
+                          ? 'Escanea automáticamente puertos USB del sistema y reconecta si hay 1 módulo autorizado libre.'
+                          : 'Modo Manual: detiene el escaneo y la reconexión automática hasta que pulses "Buscar y Conectar Puerto USB".'
+                      }
+                      arrow
+                    >
+                      <FormControlLabel
+                        sx={{ m: 0 }}
+                        control={
+                          <Switch
+                            size="small"
+                            color="success"
+                            checked={autoDetectModule}
+                            onChange={(e) => handleToggleAutoDetect(e.target.checked)}
+                          />
+                        }
+                        label={
+                          <Typography variant="caption" fontWeight={800}>
+                            Auto-Detección de Módulo: {autoDetectModule ? 'ON' : 'OFF'}
+                          </Typography>
+                        }
+                      />
+                    </Tooltip>
                   </Box>
+
+                  {/* Insignia de chip y puerto detectado (ej. CH340 · /dev/ttyUSB0) */}
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 1,
+                      px: 1.5,
+                      py: 1,
+                      borderRadius: 2,
+                      border: '1px solid',
+                      borderColor: autoDetectModule ? 'rgba(0, 212, 255, 0.35)' : 'divider',
+                      bgcolor: autoDetectModule ? 'rgba(0, 212, 255, 0.06)' : 'action.hover',
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                      <RadarRoundedIcon
+                        fontSize="small"
+                        color={autoDetectModule ? 'primary' : 'disabled'}
+                      />
+                      {!autoDetectModule ? (
+                        <Typography variant="caption" color="text.secondary">
+                          <strong>Modo Manual activo:</strong> elige tu placa destino y pulsa «Buscar y Conectar Puerto USB».
+                        </Typography>
+                      ) : scanningUsb ? (
+                        <Typography variant="caption" color="text.secondary">
+                          Escaneando puertos USB y chips seriales...
+                        </Typography>
+                      ) : detectedChipInfo || systemSerialPorts.length > 0 ? (
+                        <>
+                          {(() => {
+                            const chipBadge =
+                              detectedChipInfo?.shortChip ||
+                              (systemSerialPorts[0] ? getShortChipFromSystemPort(systemSerialPorts[0]) : 'USB-Serial');
+                            const pathSuffix = systemSerialPorts[0]?.path
+                              ? ` · ${systemSerialPorts[0].path}`
+                              : '';
+                            const fullTooltip = detectedChipInfo
+                              ? `${detectedChipInfo.vendorName} — ${detectedChipInfo.boardHint}${
+                                  detectedChipInfo.vidHex
+                                    ? ` (VID:PID ${detectedChipInfo.vidHex}:${detectedChipInfo.pidHex})`
+                                    : ''
+                                }`
+                              : systemSerialPorts[0]?.vendorHint || 'Dispositivo USB-Serial';
+
+                            return (
+                              <Tooltip title={fullTooltip} arrow>
+                                <Chip
+                                  size="small"
+                                  color={serialConnected ? 'success' : 'info'}
+                                  label={`${chipBadge}${pathSuffix}`}
+                                  sx={{ fontWeight: 800, fontFamily: 'monospace' }}
+                                />
+                              </Tooltip>
+                            );
+                          })()}
+                          {systemSerialPorts.slice(1, 3).map((extraPort) => (
+                            <Tooltip key={extraPort.path} title={`${extraPort.label} — ${extraPort.vendorHint}`} arrow>
+                              <Chip
+                                size="small"
+                                variant="outlined"
+                                label={`${getShortChipFromSystemPort(extraPort)} · ${extraPort.path}`}
+                                sx={{ fontFamily: 'monospace' }}
+                              />
+                            </Tooltip>
+                          ))}
+                          <Typography variant="caption" color="text.secondary">
+                            {detectedChipInfo
+                              ? `${detectedChipInfo.vendorName} (${detectedChipInfo.boardHint})`
+                              : systemSerialPorts[0]?.vendorHint}
+                            {authorizedPortsCount > 0 ? ` · ${authorizedPortsCount} autorizado(s)` : ''}
+                          </Typography>
+                        </>
+                      ) : (
+                        <Typography variant="caption" color="text.secondary">
+                          Sin módulos USB-Serial detectados. Conecta tu placa por cable de datos USB.
+                        </Typography>
+                      )}
+                    </Box>
+
+                    {autoDetectModule && (
+                      <Button
+                        size="small"
+                        variant="text"
+                        disabled={scanningUsb}
+                        startIcon={
+                          scanningUsb ? (
+                            <CircularProgress size={14} color="inherit" />
+                          ) : (
+                            <RefreshRoundedIcon fontSize="small" />
+                          )
+                        }
+                        onClick={() => {
+                          manualDisconnectRef.current = false;
+                          void scanUsbModules(true, 'manual');
+                        }}
+                      >
+                        Re-escanear
+                      </Button>
+                    )}
+                  </Box>
+
                   <Typography variant="body2" color="text.secondary">
                     Compatible con <strong>ESP8266 NodeMCU v3 / Wemos / OLED</strong>, <strong>ESP32</strong>,{' '}
                     <strong>Arduino UNO</strong> y <strong>STM32</strong> (chips CH340, CP2102, FTDI o USB nativo).

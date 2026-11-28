@@ -42,6 +42,12 @@ export class ProjectsController {
     return this.projectsService.compileCode(dto);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('serial-ports')
+  async listSystemSerialPorts() {
+    return this.projectsService.listSystemSerialPorts();
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.admin)
   @Get('admin/all')
