@@ -17,6 +17,48 @@ function sanitizePinIdent(pin: string): string {
   return String(pin || '0').replace(/[^a-zA-Z0-9_]/g, '_');
 }
 
+/**
+ * Sanitiza literales de texto (SSID, contraseñas, nombres BT, URLs) para impedir
+ * inyección de código o escape de comillas en firmware C++ / MicroPython generado.
+ */
+function sanitizeFirmwareLiteralExpr(
+  rawExpr: string,
+  fallback: string,
+  options?: { allowUrlOnly?: boolean; maxLen?: number },
+): string {
+  const trimmed = (rawExpr || '').trim();
+  const maxLen = options?.maxLen ?? 128;
+
+  // Si es una cadena literal entre comillas dobles generada por un bloque de texto
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    const innerRaw = trimmed.slice(1, -1);
+    // Eliminar caracteres de control / saltos de línea / terminadores nulos
+    let clean = innerRaw
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\')
+      .replace(/[\x00-\x1F\x7F]/g, '')
+      .trim()
+      .slice(0, maxLen);
+
+    if (options?.allowUrlOnly) {
+      if (clean && !/^https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+$/i.test(clean)) {
+        clean = fallback;
+      }
+    }
+
+    const escaped = clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `"${escaped}"`;
+  }
+
+  // Si es una variable o expresión de Blockly (sin saltos de línea ni punto y coma)
+  if (trimmed && !/[;\r\n]/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const safeFallback = fallback.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"${safeFallback}"`;
+}
+
 function getProcedureArgs(block: Blockly.Block): string[] {
   const withArgs = block as unknown as {
     arguments_?: string[];
@@ -46,10 +88,12 @@ class ControlMagiaArduinoGenerator extends Blockly.CodeGenerator {
   includes = new Set<string>();
   globals = new Set<string>();
   setupLines = new Set<string>();
+  loopLines = new Set<string>();
   explicitPinModePins = new Set<string>();
   helperFunctions = new Map<string, string>();
   boardProfile: BoardProfile = getBoardProfile('esp32_devkit_v1');
   repeatCounter = 0;
+  eventCounter = 0;
   emittedSetupLoop = false;
 
   constructor() {
@@ -76,9 +120,11 @@ class ControlMagiaArduinoGenerator extends Blockly.CodeGenerator {
     this.includes.clear();
     this.globals.clear();
     this.setupLines.clear();
+    this.loopLines.clear();
     this.explicitPinModePins.clear();
     this.helperFunctions.clear();
     this.repeatCounter = 0;
+    this.eventCounter = 0;
     this.emittedSetupLoop = false;
 
     if (!this.nameDB_) {
@@ -146,12 +192,36 @@ class ControlMagiaArduinoGenerator extends Blockly.CodeGenerator {
     const hasSetupLoop =
       trimmed.includes('void setup()') && trimmed.includes('void loop()');
 
+    const setupAutoBlock = Array.from(this.setupLines)
+      .map((line) => `  ${line}\n`)
+      .join('');
+    const loopAutoBlock = Array.from(this.loopLines)
+      .map((line) =>
+        line
+          .split('\n')
+          .map((sub) => (sub ? `  ${sub}` : ''))
+          .join('\n') + '\n',
+      )
+      .join('');
+
     if (hasSetupLoop) {
-      return `${header.join('\n')}${trimmed}\n`;
+      const resolved = trimmed
+        .replace('/*__MAGIA_AUTO_SETUP__*/', setupAutoBlock)
+        .replace('/*__MAGIA_AUTO_LOOP__*/', loopAutoBlock);
+      return `${header.join('\n')}${resolved}\n`;
     }
 
     const setupAuto = Array.from(this.setupLines)
       .map((line) => `  ${line}`)
+      .join('\n');
+
+    const loopAuto = Array.from(this.loopLines)
+      .map((line) =>
+        line
+          .split('\n')
+          .map((sub) => `  ${sub}`)
+          .join('\n'),
+      )
       .join('\n');
 
     const indentedBody = trimmed
@@ -159,7 +229,9 @@ class ControlMagiaArduinoGenerator extends Blockly.CodeGenerator {
           .split('\n')
           .map((l) => `  ${l}`)
           .join('\n')
-      : '  // Agrega bloques para comenzar';
+      : loopAuto
+        ? ''
+        : '  // Agrega bloques para comenzar';
 
     return [
       ...header,
@@ -168,7 +240,7 @@ class ControlMagiaArduinoGenerator extends Blockly.CodeGenerator {
       '}',
       '',
       'void loop() {',
-      indentedBody,
+      ...[loopAuto, indentedBody].filter(Boolean),
       '}',
       '',
     ].join('\n');
@@ -178,8 +250,11 @@ class ControlMagiaArduinoGenerator extends Blockly.CodeGenerator {
 class ControlMagiaMicroPythonGenerator extends Blockly.CodeGenerator {
   imports = new Set<string>();
   globals = new Set<string>();
+  setupLines = new Set<string>();
+  loopLines = new Set<string>();
   helperFunctions = new Map<string, string>();
   boardProfile: BoardProfile = getBoardProfile('esp32_devkit_v1');
+  eventCounter = 0;
   emittedSetupLoop = false;
 
   constructor() {
@@ -193,7 +268,10 @@ class ControlMagiaMicroPythonGenerator extends Blockly.CodeGenerator {
     super.init(workspace);
     this.imports.clear();
     this.globals.clear();
+    this.setupLines.clear();
+    this.loopLines.clear();
     this.helperFunctions.clear();
+    this.eventCounter = 0;
     this.emittedSetupLoop = false;
 
     if (!this.nameDB_) {
@@ -245,7 +323,29 @@ class ControlMagiaMicroPythonGenerator extends Blockly.CodeGenerator {
       header.push(...Array.from(this.helperFunctions.values()), '');
     }
 
-    const body = code.trim() || 'pass';
+    const pyAutoSetup = Array.from(this.setupLines).join('\n');
+    const pyAutoLoop = Array.from(this.loopLines)
+      .map((line) =>
+        line
+          .split('\n')
+          .map((sub) => (sub ? `    ${sub}` : ''))
+          .join('\n'),
+      )
+      .join('\n');
+
+    let body = code.trim();
+    if (body.includes('# __MAGIA_PY_SETUP__') || body.includes('# __MAGIA_PY_LOOP__')) {
+      body = body
+        .replace('# __MAGIA_PY_SETUP__', pyAutoSetup)
+        .replace('# __MAGIA_PY_LOOP__', pyAutoLoop);
+    } else {
+      const parts: string[] = [];
+      if (pyAutoSetup) parts.push(pyAutoSetup);
+      if (body) parts.push(body);
+      if (pyAutoLoop) parts.push(`while True:\n${pyAutoLoop}`);
+      body = parts.join('\n\n') || 'pass';
+    }
+
     return `${header.join('\n')}${body}\n`;
   }
 }
@@ -267,11 +367,8 @@ function setupArduinoBlocks(): void {
     g.emittedSetupLoop = true;
     const setupCode = g.statementToCode(block, 'SETUP');
     const loopCode = g.statementToCode(block, 'LOOP');
-    const autoSetup = Array.from(g.setupLines)
-      .map((l) => `  ${l}\n`)
-      .join('');
 
-    return `void setup() {\n${autoSetup}${setupCode}}\n\nvoid loop() {\n${loopCode}}\n`;
+    return `void setup() {\n/*__MAGIA_AUTO_SETUP__*/${setupCode}}\n\nvoid loop() {\n/*__MAGIA_AUTO_LOOP__*/${loopCode}}\n`;
   };
 
   g.forBlock['magia_pin_mode'] = (block) => {
@@ -744,6 +841,285 @@ function setupArduinoBlocks(): void {
     }
     return `if (${cond}) {\n  return;\n}\n`;
   };
+
+  // ===========================================================================
+  // 6 NUEVAS FAMILIAS ESTILO MAKECODE (ARDUINO C++)
+  // ===========================================================================
+
+  // --- 📶 Wi-Fi & IoT ---
+  g.forBlock['magia_wifi_connect'] = (block) => {
+    const ssid = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'SSID', ORDER_NONE),
+      'MiRedWiFi',
+      { maxLen: 64 },
+    );
+    const pass = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'PASS', ORDER_NONE),
+      '',
+      { maxLen: 64 },
+    );
+    if (!g.boardProfile.capabilities.wifi) {
+      return `// [Aviso] ${g.boardProfile.shortName} no tiene Wi-Fi integrado\n`;
+    }
+    if (g.boardProfile.family === 'ESP8266') {
+      g.includes.add('#include <ESP8266WiFi.h>');
+    } else {
+      g.includes.add('#include <WiFi.h>');
+    }
+    g.helperFunctions.set(
+      'magiaConnectWiFi',
+      `bool magiaConnectWiFi(const String& ssid, const String& pass) {\n  WiFi.mode(WIFI_STA);\n  WiFi.begin(ssid.c_str(), pass.c_str());\n  unsigned long startMs = millis();\n  while (WiFi.status() != WL_CONNECTED && (millis() - startMs) < 15000UL) {\n    delay(250);\n  }\n  return WiFi.status() == WL_CONNECTED;\n}`,
+    );
+    return `magiaConnectWiFi(${ssid}, ${pass});\n`;
+  };
+
+  g.forBlock['magia_wifi_is_connected'] = () => {
+    if (!g.boardProfile.capabilities.wifi) return ['false', ORDER_ATOMIC];
+    if (g.boardProfile.family === 'ESP8266') {
+      g.includes.add('#include <ESP8266WiFi.h>');
+    } else {
+      g.includes.add('#include <WiFi.h>');
+    }
+    return ['(WiFi.status() == WL_CONNECTED)', ORDER_EQUALITY];
+  };
+
+  g.forBlock['magia_wifi_local_ip'] = () => {
+    if (!g.boardProfile.capabilities.wifi) return ['String("0.0.0.0")', ORDER_ATOMIC];
+    if (g.boardProfile.family === 'ESP8266') {
+      g.includes.add('#include <ESP8266WiFi.h>');
+    } else {
+      g.includes.add('#include <WiFi.h>');
+    }
+    return ['WiFi.localIP().toString()', ORDER_ATOMIC];
+  };
+
+  g.forBlock['magia_http_get'] = (block) => {
+    const url = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'URL', ORDER_NONE),
+      'http://example.com',
+      { allowUrlOnly: true, maxLen: 256 },
+    );
+    if (!g.boardProfile.capabilities.wifi) {
+      return ['String("")', ORDER_ATOMIC];
+    }
+    if (g.boardProfile.family === 'ESP8266') {
+      g.includes.add('#include <ESP8266WiFi.h>');
+      g.includes.add('#include <ESP8266HTTPClient.h>');
+      g.includes.add('#include <WiFiClient.h>');
+      g.helperFunctions.set(
+        'magiaHttpGet',
+        `String magiaHttpGet(const String& url) {\n  if (WiFi.status() != WL_CONNECTED) return "";\n  WiFiClient client;\n  HTTPClient http;\n  String payload = "";\n  if (http.begin(client, url)) {\n    int code = http.GET();\n    if (code > 0) payload = http.getString();\n    http.end();\n  }\n  return payload;\n}`,
+      );
+    } else {
+      g.includes.add('#include <WiFi.h>');
+      g.includes.add('#include <HTTPClient.h>');
+      g.helperFunctions.set(
+        'magiaHttpGet',
+        `String magiaHttpGet(const String& url) {\n  if (WiFi.status() != WL_CONNECTED) return "";\n  HTTPClient http;\n  String payload = "";\n  if (http.begin(url)) {\n    int code = http.GET();\n    if (code > 0) payload = http.getString();\n    http.end();\n  }\n  return payload;\n}`,
+      );
+    }
+    return [`magiaHttpGet(${url})`, ORDER_ATOMIC];
+  };
+
+  // --- 🔵 Bluetooth (ESP32 Classic / BLE) ---
+  g.forBlock['magia_bt_init'] = (block) => {
+    const btName = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'NAME', ORDER_NONE),
+      'MagIA-ESP32',
+      { maxLen: 32 },
+    );
+    const btCap = g.boardProfile.capabilities.bluetooth;
+    if (btCap === 'none') {
+      return `// [Aviso] ${g.boardProfile.shortName} no dispone de Bluetooth integrado\n`;
+    }
+    if (btCap === 'classic_and_ble') {
+      g.includes.add('#include <BluetoothSerial.h>');
+      g.globals.add('BluetoothSerial btSerial;');
+      return `btSerial.begin(${btName});\n`;
+    }
+    // BLE Nordic UART para ESP32-S3 / ESP32-C3
+    g.includes.add('#include <BLEDevice.h>');
+    g.includes.add('#include <BLEServer.h>');
+    g.includes.add('#include <BLEUtils.h>');
+    g.globals.add('BLECharacteristic* magiaBleTxChar = nullptr;');
+    g.globals.add('String magiaBleRxBuffer = "";');
+    g.globals.add('volatile bool magiaBleHasData = false;');
+    g.helperFunctions.set(
+      'MagiaBleRxCallbacks',
+      `class MagiaBleRxCallbacks : public BLECharacteristicCallbacks {\n  void onWrite(BLECharacteristic* pChar) override {\n    String val = String(pChar->getValue().c_str());\n    if (val.length() > 0) { magiaBleRxBuffer = val; magiaBleHasData = true; }\n  }\n};\nvoid magiaInitBleUart(const String& devName) {\n  BLEDevice::init(devName.c_str());\n  BLEServer* srv = BLEDevice::createServer();\n  BLEService* svc = srv->createService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");\n  magiaBleTxChar = svc->createCharacteristic("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLECharacteristic::PROPERTY_NOTIFY);\n  BLECharacteristic* rx = svc->createCharacteristic("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLECharacteristic::PROPERTY_WRITE);\n  rx->setCallbacks(new MagiaBleRxCallbacks());\n  svc->start();\n  BLEDevice::getAdvertising()->start();\n}`,
+    );
+    return `magiaInitBleUart(${btName});\n`;
+  };
+
+  g.forBlock['magia_bt_send'] = (block) => {
+    const msg = g.valueToCode(block, 'MESSAGE', ORDER_NONE) || '""';
+    const btCap = g.boardProfile.capabilities.bluetooth;
+    if (btCap === 'none') {
+      return `// [Aviso] Bluetooth no soportado en ${g.boardProfile.shortName}\n`;
+    }
+    if (btCap === 'classic_and_ble') {
+      g.includes.add('#include <BluetoothSerial.h>');
+      g.globals.add('BluetoothSerial btSerial;');
+      return `btSerial.println(${msg});\n`;
+    }
+    g.globals.add('BLECharacteristic* magiaBleTxChar = nullptr;');
+    return `if (magiaBleTxChar != nullptr) { String _btOut = String(${msg}); magiaBleTxChar->setValue(_btOut.c_str()); magiaBleTxChar->notify(); }\n`;
+  };
+
+  g.forBlock['magia_bt_on_receive'] = (block) => {
+    const btCap = g.boardProfile.capabilities.bluetooth;
+    const body = g.statementToCode(block, 'DO') || '  // Acciones al recibir dato Bluetooth\n';
+    if (btCap === 'none') return '';
+    g.globals.add('String btData = "";');
+    if (btCap === 'classic_and_ble') {
+      g.includes.add('#include <BluetoothSerial.h>');
+      g.globals.add('BluetoothSerial btSerial;');
+      g.loopLines.add(
+        `if (btSerial.available()) {\n  btData = btSerial.readStringUntil('\\n');\n  btData.trim();\n${body}}`,
+      );
+      return '';
+    }
+    g.globals.add('String magiaBleRxBuffer = "";');
+    g.globals.add('volatile bool magiaBleHasData = false;');
+    g.loopLines.add(
+      `if (magiaBleHasData) {\n  magiaBleHasData = false;\n  btData = magiaBleRxBuffer;\n  btData.trim();\n${body}}`,
+    );
+    return '';
+  };
+
+  // --- ⚡ Interrupciones Hardware ---
+  g.forBlock['magia_irq_attach'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const edge = block.getFieldValue('EDGE') || 'RISING';
+    const body = g.statementToCode(block, 'DO') || '  // Rutina de interrupción\n';
+    const ident = sanitizePinIdent(pin);
+    const idx = ++g.eventCounter;
+    const isrAttr =
+      g.boardProfile.family === 'ESP8266' || g.boardProfile.family === 'ESP32'
+        ? 'IRAM_ATTR '
+        : '';
+    const flagName = `magiaIrqFlag_${ident}_${idx}`;
+    const isrName = `onExtIrq_${ident}_${idx}`;
+
+    g.globals.add(`volatile bool ${flagName} = false;`);
+    g.helperFunctions.set(
+      isrName,
+      `void ${isrAttr}${isrName}() {\n  ${flagName} = true;\n}`,
+    );
+    g.addAutoPinMode(pin, 'INPUT_PULLUP');
+    g.setupLines.add(`attachInterrupt(digitalPinToInterrupt(${pin}), ${isrName}, ${edge});`);
+    g.loopLines.add(`if (${flagName}) {\n  ${flagName} = false;\n${body}}`);
+    return '';
+  };
+
+  g.forBlock['magia_irq_global'] = (block) => {
+    const action = block.getFieldValue('ACTION');
+    return action === 'DISABLE' ? 'noInterrupts();\n' : 'interrupts();\n';
+  };
+
+  // --- ⏱️ Timers & Contadores ---
+  g.forBlock['magia_timer_every'] = (block) => {
+    const ms = g.valueToCode(block, 'MS', ORDER_NONE) || '1000';
+    const body = g.statementToCode(block, 'DO') || '  // Acción periódica\n';
+    const idx = ++g.eventCounter;
+
+    if (g.boardProfile.family === 'ESP8266' || g.boardProfile.family === 'ESP32') {
+      g.includes.add('#include <Ticker.h>');
+      const tickerVar = `magiaTicker_${idx}`;
+      const flagVar = `magiaTickFlag_${idx}`;
+      const cbName = `onMagiaTick_${idx}`;
+      g.globals.add(`Ticker ${tickerVar};`);
+      g.globals.add(`volatile bool ${flagVar} = false;`);
+      g.helperFunctions.set(cbName, `void ${cbName}() {\n  ${flagVar} = true;\n}`);
+      g.setupLines.add(`${tickerVar}.attach_ms(max(10UL, (unsigned long)(${ms})), ${cbName});`);
+      g.loopLines.add(`if (${flagVar}) {\n  ${flagVar} = false;\n${body}}`);
+      return '';
+    }
+
+    // AVR / STM32: temporizador no bloqueante basado en millis()
+    const lastVar = `magiaLastTick_${idx}`;
+    g.globals.add(`unsigned long ${lastVar} = 0;`);
+    g.loopLines.add(
+      `if ((millis() - ${lastVar}) >= (unsigned long)max(10L, (long)(${ms}))) {\n  ${lastVar} = millis();\n${body}}`,
+    );
+    return '';
+  };
+
+  g.forBlock['magia_millis_read'] = () => ['millis()', ORDER_ATOMIC];
+
+  g.forBlock['magia_pulse_counter'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const edge = block.getFieldValue('EDGE') || 'RISING';
+    const ident = sanitizePinIdent(pin);
+    const isrAttr =
+      g.boardProfile.family === 'ESP8266' || g.boardProfile.family === 'ESP32'
+        ? 'IRAM_ATTR '
+        : '';
+    const countVar = `magiaPulseCount_${ident}`;
+    const isrName = `onPulseCount_${ident}`;
+
+    g.globals.add(`volatile uint32_t ${countVar} = 0;`);
+    g.helperFunctions.set(
+      isrName,
+      `void ${isrAttr}${isrName}() {\n  ${countVar}++;\n}`,
+    );
+    g.addAutoPinMode(pin, 'INPUT_PULLUP');
+    g.setupLines.add(`attachInterrupt(digitalPinToInterrupt(${pin}), ${isrName}, ${edge});`);
+    return [`((unsigned long)${countVar})`, ORDER_ATOMIC];
+  };
+
+  // --- 🎚️ PWM & Señales Analógicas de Salida ---
+  g.forBlock['magia_pwm_percent'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const duty = g.valueToCode(block, 'DUTY', ORDER_NONE) || '0';
+    const maxDuty = g.boardProfile.capabilities.pwmMaxDuty;
+    g.addAutoPinMode(pin, 'OUTPUT');
+    if (g.boardProfile.family === 'ESP8266') {
+      g.setupLines.add(`analogWriteRange(${maxDuty});`);
+    }
+    return `analogWrite(${pin}, (int)(constrain((float)(${duty}), 0.0f, 100.0f) * ${maxDuty}.0f / 100.0f));\n`;
+  };
+
+  g.forBlock['magia_pwm_freq'] = (block) => {
+    const freq = g.valueToCode(block, 'FREQ', ORDER_NONE) || '1000';
+    if (g.boardProfile.family === 'ESP8266') {
+      return `analogWriteFreq(constrain((uint32_t)(${freq}), 100U, 40000U));\n`;
+    }
+    if (g.boardProfile.family === 'ESP32') {
+      return `analogWriteFrequency(constrain((uint32_t)(${freq}), 100U, 40000U));\n`;
+    }
+    return `// Frecuencia PWM solicitada: ${freq} Hz (en ${g.boardProfile.shortName} se gestiona por timers hardware)\n`;
+  };
+
+  g.forBlock['magia_dac_write'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const volts = g.valueToCode(block, 'VOLTS', ORDER_NONE) || '0';
+    if (g.boardProfile.capabilities.dacPins.length === 0 || pin === 'NONE') {
+      return `// [Aviso] ${g.boardProfile.shortName} no dispone de salida DAC real\n`;
+    }
+    return `dacWrite(${pin}, (uint8_t)constrain((int)((float)(${volts}) / 3.3f * 255.0f), 0, 255));\n`;
+  };
+
+  // --- 📊 ADC & Sensores Internos ---
+  g.forBlock['magia_adc_raw'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    return [`analogRead(${pin})`, ORDER_ATOMIC];
+  };
+
+  g.forBlock['magia_adc_voltage'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const maxAdc = g.boardProfile.capabilities.adcResolutionBits === 12 ? '4095.0f' : '1023.0f';
+    const vRef = g.boardProfile.voltage === '5V' ? '5.0f' : '3.3f';
+    return [`(analogRead(${pin}) * (${vRef} / ${maxAdc}))`, ORDER_MULTIPLICATIVE];
+  };
+
+  g.forBlock['magia_touch_read'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    if (g.boardProfile.capabilities.touchPins.length === 0 || pin === 'NONE') {
+      return ['0', ORDER_ATOMIC];
+    }
+    return [`touchRead(${pin})`, ORDER_ATOMIC];
+  };
 }
 
 function setupMicroPythonBlocks(): void {
@@ -763,7 +1139,7 @@ function setupMicroPythonBlocks(): void {
           .join('\n')
       : '# Configuración inicial\n';
 
-    return `${setupClean}\nwhile True:\n${loopCode}`;
+    return `${setupClean}\n# __MAGIA_PY_SETUP__\nwhile True:\n# __MAGIA_PY_LOOP__\n${loopCode}`;
   };
 
   g.forBlock['magia_pin_mode'] = (block) => {
@@ -1265,6 +1641,253 @@ function setupMicroPythonBlocks(): void {
       return `if ${cond}:\n    return ${value}\n`;
     }
     return `if ${cond}:\n    return\n`;
+  };
+
+  // ===========================================================================
+  // 6 NUEVAS FAMILIAS ESTILO MAKECODE (MICROPYTHON)
+  // ===========================================================================
+
+  // --- 📶 Wi-Fi & IoT ---
+  g.forBlock['magia_wifi_connect'] = (block) => {
+    const ssid = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'SSID', ORDER_NONE),
+      'MiRedWiFi',
+      { maxLen: 64 },
+    );
+    const pass = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'PASS', ORDER_NONE),
+      '',
+      { maxLen: 64 },
+    );
+    if (!g.boardProfile.capabilities.wifi) {
+      return `# [Aviso] ${g.boardProfile.shortName} no dispone de Wi-Fi integrado\n`;
+    }
+    g.imports.add('import network');
+    g.imports.add('import time');
+    g.globals.add('wlan = network.WLAN(network.STA_IF)');
+    g.helperFunctions.set(
+      'magia_connect_wifi',
+      `def magia_connect_wifi(ssid, password):\n    wlan.active(True)\n    if not wlan.isconnected():\n        wlan.connect(ssid, password)\n        t0 = time.ticks_ms()\n        while not wlan.isconnected() and time.ticks_diff(time.ticks_ms(), t0) < 15000:\n            time.sleep_ms(250)\n    return wlan.isconnected()`,
+    );
+    return `magia_connect_wifi(${ssid}, ${pass})\n`;
+  };
+
+  g.forBlock['magia_wifi_is_connected'] = () => {
+    if (!g.boardProfile.capabilities.wifi) return ['False', ORDER_ATOMIC];
+    g.imports.add('import network');
+    g.globals.add('wlan = network.WLAN(network.STA_IF)');
+    return ['wlan.isconnected()', ORDER_ATOMIC];
+  };
+
+  g.forBlock['magia_wifi_local_ip'] = () => {
+    if (!g.boardProfile.capabilities.wifi) return ['"0.0.0.0"', ORDER_ATOMIC];
+    g.imports.add('import network');
+    g.globals.add('wlan = network.WLAN(network.STA_IF)');
+    return ['wlan.ifconfig()[0]', ORDER_ATOMIC];
+  };
+
+  g.forBlock['magia_http_get'] = (block) => {
+    const url = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'URL', ORDER_NONE),
+      'http://example.com',
+      { allowUrlOnly: true, maxLen: 256 },
+    );
+    if (!g.boardProfile.capabilities.wifi) return ['""', ORDER_ATOMIC];
+    g.imports.add('import urequests');
+    g.helperFunctions.set(
+      'magia_http_get',
+      `def magia_http_get(url):\n    try:\n        r = urequests.get(url)\n        txt = r.text\n        r.close()\n        return txt\n    except Exception:\n        return ""`,
+    );
+    return [`magia_http_get(${url})`, ORDER_ATOMIC];
+  };
+
+  // --- 🔵 Bluetooth (ESP32 BLE) ---
+  g.forBlock['magia_bt_init'] = (block) => {
+    const btName = sanitizeFirmwareLiteralExpr(
+      g.valueToCode(block, 'NAME', ORDER_NONE),
+      'MagIA-ESP32',
+      { maxLen: 32 },
+    );
+    if (g.boardProfile.capabilities.bluetooth === 'none') {
+      return `# [Aviso] ${g.boardProfile.shortName} no tiene Bluetooth integrado\n`;
+    }
+    g.imports.add('import bluetooth');
+    g.globals.add('ble = bluetooth.BLE()');
+    g.globals.add('btData = ""');
+    g.helperFunctions.set(
+      'magia_init_ble',
+      `def magia_init_ble(name):\n    ble.active(True)\n    ble.config(gap_name=name)\n    return ble`,
+    );
+    return `magia_init_ble(${btName})\n`;
+  };
+
+  g.forBlock['magia_bt_send'] = (block) => {
+    const msg = g.valueToCode(block, 'MESSAGE', ORDER_NONE) || '""';
+    if (g.boardProfile.capabilities.bluetooth === 'none') {
+      return `# [Aviso] Bluetooth no soportado en ${g.boardProfile.shortName}\n`;
+    }
+    return `print("[BT TX]", ${msg})\n`;
+  };
+
+  g.forBlock['magia_bt_on_receive'] = (block) => {
+    if (g.boardProfile.capabilities.bluetooth === 'none') return '';
+    const body = g.statementToCode(block, 'DO') || '    pass\n';
+    g.imports.add('import bluetooth');
+    g.globals.add('ble = bluetooth.BLE()');
+    g.globals.add('btData = ""');
+    g.helperFunctions.set(
+      'on_bt_receive',
+      `def on_bt_receive(event, data):\n    global btData\n    if event == 3:\n        btData = str(data)\n${body}`,
+    );
+    g.setupLines.add('ble.irq(on_bt_receive)');
+    return '';
+  };
+
+  // --- ⚡ Interrupciones Hardware ---
+  g.forBlock['magia_irq_attach'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const edge = block.getFieldValue('EDGE') || 'RISING';
+    const body = g.statementToCode(block, 'DO') || '    pass\n';
+    const ident = sanitizePinIdent(pin);
+    const idx = ++g.eventCounter;
+    const trigger =
+      edge === 'FALLING'
+        ? 'Pin.IRQ_FALLING'
+        : edge === 'CHANGE'
+          ? 'Pin.IRQ_RISING | Pin.IRQ_FALLING'
+          : 'Pin.IRQ_RISING';
+
+    g.imports.add('from machine import Pin');
+    g.globals.add(`irq_pin_${ident}_${idx} = Pin(${pyPinArg(pin)}, Pin.IN, Pin.PULL_UP)`);
+    g.helperFunctions.set(
+      `on_ext_irq_${ident}_${idx}`,
+      `def on_ext_irq_${ident}_${idx}(_p):\n${body}`,
+    );
+    g.setupLines.add(
+      `irq_pin_${ident}_${idx}.irq(trigger=${trigger}, handler=on_ext_irq_${ident}_${idx})`,
+    );
+    return '';
+  };
+
+  g.forBlock['magia_irq_global'] = (block) => {
+    const action = block.getFieldValue('ACTION');
+    g.imports.add('import machine');
+    if (action === 'DISABLE') {
+      g.globals.add('_irq_state = None');
+      return '_irq_state = machine.disable_irq()\n';
+    }
+    return 'if _irq_state is not None: machine.enable_irq(_irq_state)\n';
+  };
+
+  // --- ⏱️ Timers & Contadores ---
+  g.forBlock['magia_timer_every'] = (block) => {
+    const ms = g.valueToCode(block, 'MS', ORDER_NONE) || '1000';
+    const body = g.statementToCode(block, 'DO') || '    pass\n';
+    const idx = ++g.eventCounter;
+    const timerId = g.boardProfile.family === 'ESP8266' ? -1 : idx - 1;
+    g.imports.add('from machine import Timer');
+    g.globals.add(`magia_timer_${idx} = Timer(${timerId})`);
+    g.helperFunctions.set(
+      `on_magia_timer_${idx}`,
+      `def on_magia_timer_${idx}(_t):\n${body}`,
+    );
+    g.setupLines.add(
+      `magia_timer_${idx}.init(period=max(10, int(${ms})), mode=Timer.PERIODIC, callback=on_magia_timer_${idx})`,
+    );
+    return '';
+  };
+
+  g.forBlock['magia_millis_read'] = () => {
+    g.imports.add('import time');
+    return ['time.ticks_ms()', ORDER_ATOMIC];
+  };
+
+  g.forBlock['magia_pulse_counter'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const edge = block.getFieldValue('EDGE') || 'RISING';
+    const ident = sanitizePinIdent(pin);
+    const trigger =
+      edge === 'FALLING'
+        ? 'Pin.IRQ_FALLING'
+        : edge === 'CHANGE'
+          ? 'Pin.IRQ_RISING | Pin.IRQ_FALLING'
+          : 'Pin.IRQ_RISING';
+    g.imports.add('from machine import Pin');
+    g.globals.add(`pulse_count_${ident} = 0`);
+    g.globals.add(`pulse_pin_${ident} = Pin(${pyPinArg(pin)}, Pin.IN, Pin.PULL_UP)`);
+    g.helperFunctions.set(
+      `on_pulse_${ident}`,
+      `def on_pulse_${ident}(_p):\n    global pulse_count_${ident}\n    pulse_count_${ident} += 1`,
+    );
+    g.setupLines.add(`pulse_pin_${ident}.irq(trigger=${trigger}, handler=on_pulse_${ident})`);
+    return [`pulse_count_${ident}`, ORDER_ATOMIC];
+  };
+
+  // --- 🎚️ PWM & Señales Analógicas de Salida ---
+  g.forBlock['magia_pwm_percent'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const ident = sanitizePinIdent(pin);
+    const duty = g.valueToCode(block, 'DUTY', ORDER_NONE) || '0';
+    const maxDuty = g.boardProfile.capabilities.pwmMaxDuty;
+    g.imports.add('from machine import Pin, PWM');
+    g.globals.add(`pwm_${ident} = PWM(Pin(${pyPinArg(pin)}), freq=1000)`);
+    return `pwm_${ident}.duty(int(max(0.0, min(100.0, float(${duty}))) * ${maxDuty} / 100.0))\n`;
+  };
+
+  g.forBlock['magia_pwm_freq'] = (block) => {
+    const freq = g.valueToCode(block, 'FREQ', ORDER_NONE) || '1000';
+    g.globals.add('_magia_pwm_freq = 1000');
+    return `_magia_pwm_freq = max(100, min(40000, int(${freq})))\n`;
+  };
+
+  g.forBlock['magia_dac_write'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const volts = g.valueToCode(block, 'VOLTS', ORDER_NONE) || '0';
+    if (g.boardProfile.capabilities.dacPins.length === 0 || pin === 'NONE') {
+      return `# [Aviso] ${g.boardProfile.shortName} no dispone de salida DAC real\n`;
+    }
+    const ident = sanitizePinIdent(pin);
+    g.imports.add('from machine import Pin, DAC');
+    g.globals.add(`dac_${ident} = DAC(Pin(${pyPinArg(pin)}))`);
+    return `dac_${ident}.write(int(max(0.0, min(3.3, float(${volts}))) / 3.3 * 255))\n`;
+  };
+
+  // --- 📊 ADC & Sensores Internos ---
+  g.forBlock['magia_adc_raw'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const ident = sanitizePinIdent(pin);
+    g.imports.add('from machine import Pin, ADC');
+    if (g.boardProfile.family === 'ESP8266' && pin === 'A0') {
+      g.globals.add('adc_A0 = ADC(0)');
+      return ['adc_A0.read()', ORDER_ATOMIC];
+    }
+    g.globals.add(`adc_${ident} = ADC(Pin(${pyPinArg(pin)}))`);
+    return [`adc_${ident}.read()`, ORDER_ATOMIC];
+  };
+
+  g.forBlock['magia_adc_voltage'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    const ident = sanitizePinIdent(pin);
+    const maxAdc = g.boardProfile.capabilities.adcResolutionBits === 12 ? '4095.0' : '1023.0';
+    const vRef = g.boardProfile.voltage === '5V' ? '5.0' : '3.3';
+    g.imports.add('from machine import Pin, ADC');
+    if (g.boardProfile.family === 'ESP8266' && pin === 'A0') {
+      g.globals.add('adc_A0 = ADC(0)');
+      return [`(adc_A0.read() * (${vRef} / ${maxAdc}))`, ORDER_MULTIPLICATIVE];
+    }
+    g.globals.add(`adc_${ident} = ADC(Pin(${pyPinArg(pin)}))`);
+    return [`(adc_${ident}.read() * (${vRef} / ${maxAdc}))`, ORDER_MULTIPLICATIVE];
+  };
+
+  g.forBlock['magia_touch_read'] = (block) => {
+    const pin = block.getFieldValue('PIN');
+    if (g.boardProfile.capabilities.touchPins.length === 0 || pin === 'NONE') {
+      return ['0', ORDER_ATOMIC];
+    }
+    const ident = sanitizePinIdent(pin);
+    g.imports.add('from machine import Pin, TouchPad');
+    g.globals.add(`touch_${ident} = TouchPad(Pin(${pyPinArg(pin)}))`);
+    return [`touch_${ident}.read()`, ORDER_ATOMIC];
   };
 }
 

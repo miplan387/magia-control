@@ -90,6 +90,12 @@ export interface SystemSerialPort {
   vendorHint: string;
 }
 
+export interface CompileArtifact {
+  address: number;
+  filename: string;
+  dataBase64: string;
+}
+
 const SAFE_SERIAL_NODE_RE = /^(ttyUSB\d+|ttyACM\d+|cu\.usb[A-Za-z0-9._-]+)$/;
 const SAFE_SERIAL_PATH_RE = /^\/dev\/(ttyUSB\d+|ttyACM\d+|cu\.usb[A-Za-z0-9._-]+)$/;
 
@@ -308,6 +314,7 @@ export class ProjectsService {
         language: 'micropython',
         boardType,
         fqbn,
+        artifacts: [] as CompileArtifact[],
         errors,
         warnings,
         logs:
@@ -320,12 +327,26 @@ export class ProjectsService {
       };
     }
 
-    // Arduino C++ checks
-    if (!/\bvoid\s+setup\s*\(/.test(code)) {
-      errors.push('Falta la función obligatoria `void setup()` en Arduino C++.');
-    }
-    if (!/\bvoid\s+loop\s*\(/.test(code)) {
-      errors.push('Falta la función obligatoria `void loop()` en Arduino C++.');
+    // Detectar código estilo C/C++ ESP-IDF (define app_main sin setup()/loop())
+    const hasSetup = /\bvoid\s+setup\s*\(/.test(code);
+    const hasLoop = /\bvoid\s+loop\s*\(/.test(code);
+    const isEspIdfStyle =
+      /\bvoid\s+app_main\s*\(/.test(code) && !hasSetup && !hasLoop;
+
+    if (isEspIdfStyle) {
+      if (target.family !== 'ESP32') {
+        errors.push(
+          `El estilo C/C++ ESP-IDF (void app_main) requiere una placa ESP32 (actual: ${target.label}).`,
+        );
+      }
+    } else {
+      // Arduino C++ checks
+      if (!hasSetup) {
+        errors.push('Falta la función obligatoria `void setup()` en Arduino C++.');
+      }
+      if (!hasLoop) {
+        errors.push('Falta la función obligatoria `void loop()` en Arduino C++.');
+      }
     }
 
     // Balance de llaves { } y paréntesis ( )
@@ -363,6 +384,7 @@ export class ProjectsService {
         language: 'arduino',
         boardType,
         fqbn,
+        artifacts: [] as CompileArtifact[],
         errors,
         warnings,
         logs: errors,
@@ -375,24 +397,107 @@ export class ProjectsService {
       await execFileAsync('arduino-cli', ['version'], { timeout: 3000 });
       workDir = await mkdtemp(join(tmpdir(), 'magia-build-'));
       const sketchDir = join(workDir, 'sketch');
+      const buildDir = join(workDir, 'build');
       const outDir = join(workDir, 'out');
-      await mkdtemp(join(workDir, 'tmp-'));
       const { mkdir } = await import('fs/promises');
       await mkdir(sketchDir, { recursive: true });
+      await mkdir(buildDir, { recursive: true });
       await mkdir(outDir, { recursive: true });
-      await writeFile(join(sketchDir, 'sketch.ino'), code, 'utf8');
+      const sketchSource = isEspIdfStyle
+        ? `${code}\n\n// Wrapper automático MagIA-Control para compilar estilo ESP-IDF sobre core esp32:esp32\nextern "C" void app_main(void);\nvoid setup() {\n  app_main();\n}\nvoid loop() {\n  vTaskDelay(portMAX_DELAY);\n}\n`
+        : code;
+      await writeFile(join(sketchDir, 'sketch.ino'), sketchSource, 'utf8');
 
       const { stdout, stderr } = await execFileAsync(
         'arduino-cli',
-        ['compile', '--fqbn', fqbn, '--output-dir', outDir, sketchDir],
-        { timeout: 15000, maxBuffer: 2 * 1024 * 1024 },
+        [
+          'compile',
+          '--fqbn',
+          fqbn,
+          '--build-path',
+          buildDir,
+          '--output-dir',
+          outDir,
+          sketchDir,
+        ],
+        { timeout: 45000, maxBuffer: 4 * 1024 * 1024 },
       );
 
-      const files = await readdir(outDir);
-      const binFile = files.find((f) => f.endsWith('.bin') || f.endsWith('.hex'));
-      const binaryBase64 = binFile
-        ? (await readFile(join(outDir, binFile))).toString('base64')
-        : undefined;
+      const outFiles = await readdir(outDir).catch(() => [] as string[]);
+      const buildFiles = await readdir(buildDir).catch(() => [] as string[]);
+
+      const readMatchedArtifact = async (
+        address: number,
+        matcher: (file: string) => boolean,
+      ): Promise<CompileArtifact | null> => {
+        const inOut = outFiles.find(matcher);
+        if (inOut) {
+          const buf = await readFile(join(outDir, inOut));
+          return { address, filename: inOut, dataBase64: buf.toString('base64') };
+        }
+        const inBuild = buildFiles.find(matcher);
+        if (inBuild) {
+          const buf = await readFile(join(buildDir, inBuild));
+          return { address, filename: inBuild, dataBase64: buf.toString('base64') };
+        }
+        return null;
+      };
+
+      const artifacts: CompileArtifact[] = [];
+
+      if (fqbn.startsWith('esp8266:')) {
+        const appBin = await readMatchedArtifact(
+          0x00000,
+          (f) =>
+            f.endsWith('.ino.bin') &&
+            !f.endsWith('.bootloader.bin') &&
+            !f.endsWith('.partitions.bin'),
+        );
+        if (appBin) artifacts.push(appBin);
+      } else if (fqbn.startsWith('esp32:')) {
+        const bootloaderAddress =
+          fqbn.includes('esp32s3') || fqbn.includes('esp32c3') ? 0x0 : 0x1000;
+        const bootloaderBin = await readMatchedArtifact(bootloaderAddress, (f) =>
+          f.endsWith('.ino.bootloader.bin'),
+        );
+        const partitionsBin = await readMatchedArtifact(0x8000, (f) =>
+          f.endsWith('.ino.partitions.bin'),
+        );
+        const appBin = await readMatchedArtifact(
+          0x10000,
+          (f) =>
+            f.endsWith('.ino.bin') &&
+            !f.endsWith('.bootloader.bin') &&
+            !f.endsWith('.partitions.bin') &&
+            !f.endsWith('.merged.bin'),
+        );
+        if (bootloaderBin) artifacts.push(bootloaderBin);
+        if (partitionsBin) artifacts.push(partitionsBin);
+        if (appBin) artifacts.push(appBin);
+        artifacts.sort((a, b) => a.address - b.address);
+      } else {
+        const avrOrStm =
+          (await readMatchedArtifact(
+            target.family === 'STM32' ? 0x08000000 : 0x0,
+            (f) => f.endsWith('.ino.hex') && !f.endsWith('.with_bootloader.hex'),
+          )) ||
+          (await readMatchedArtifact(
+            target.family === 'STM32' ? 0x08000000 : 0x0,
+            (f) => f.endsWith('.ino.bin') || f.endsWith('.hex') || f.endsWith('.bin'),
+          ));
+        if (avrOrStm) artifacts.push(avrOrStm);
+      }
+
+      const mainArtifact =
+        artifacts.find(
+          (a) =>
+            a.filename.endsWith('.ino.bin') &&
+            !a.filename.endsWith('.bootloader.bin') &&
+            !a.filename.endsWith('.partitions.bin'),
+        ) || artifacts[artifacts.length - 1];
+
+      const binFile = mainArtifact?.filename;
+      const binaryBase64 = mainArtifact?.dataBase64;
 
       return {
         success: true,
@@ -402,6 +507,7 @@ export class ProjectsService {
         fqbn,
         binaryFilename: binFile,
         binaryBase64,
+        artifacts,
         errors: [],
         warnings,
         logs: [stdout, stderr].filter(Boolean).join('\n').split('\n').slice(0, 60),
@@ -426,6 +532,7 @@ export class ProjectsService {
           language: 'arduino',
           boardType,
           fqbn,
+          artifacts: [] as CompileArtifact[],
           errors: [],
           warnings: [
             ...warnings,
@@ -445,6 +552,7 @@ export class ProjectsService {
         language: 'arduino',
         boardType,
         fqbn,
+        artifacts: [] as CompileArtifact[],
         errors: [compilerErr],
         warnings,
         logs: compilerErr.split('\n').slice(0, 40),

@@ -23,6 +23,7 @@ import MenuIcon from '@mui/icons-material/Menu';
 import HomeRoundedIcon from '@mui/icons-material/HomeRounded';
 import FolderCopyRoundedIcon from '@mui/icons-material/FolderCopyRounded';
 import ExtensionRoundedIcon from '@mui/icons-material/ExtensionRounded';
+import CodeRoundedIcon from '@mui/icons-material/CodeRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewInArRoundedIcon from '@mui/icons-material/ViewInArRounded';
 import UsbRoundedIcon from '@mui/icons-material/UsbRounded';
@@ -82,6 +83,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     { label: 'Inicio', path: '/dashboard', icon: <HomeRoundedIcon /> },
     { label: 'Mis Proyectos', path: '/projects', icon: <FolderCopyRoundedIcon /> },
     { label: 'Editor de Bloques', path: '/blocks', icon: <ExtensionRoundedIcon /> },
+    { label: 'Editor de Código', path: '/code', icon: <CodeRoundedIcon /> },
     { label: 'Esquemáticos', path: '/schematics', icon: <AccountTreeRoundedIcon /> },
     { label: 'Simulador', path: '/simulator', icon: <ViewInArRoundedIcon /> },
     { label: 'Conectar Hardware', path: '/hardware', icon: <UsbRoundedIcon /> },
@@ -119,7 +121,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     .slice(0, 2);
 
   const handleNavigate = (path: string) => {
-    const ideRoutes = new Set(['/blocks', '/schematics', '/simulator', '/hardware']);
+    const ideRoutes = new Set(['/blocks', '/code', '/schematics', '/simulator', '/hardware']);
     if (ideRoutes.has(path)) {
       const urlProjectId = new URLSearchParams(location.search).get('projectId');
       const targetProjectId = urlProjectId || ideWorkspace?.activeProjectId || '';

@@ -5,7 +5,14 @@ import type { BoardProfileId } from '../lib/boardProfiles';
 let registered = false;
 let activeBoardProfileId: BoardProfileId = 'esp32_devkit_v1';
 
-export type DynamicPinMode = 'digital' | 'analog' | 'pwm' | 'output';
+export type DynamicPinMode =
+  | 'digital'
+  | 'analog'
+  | 'pwm'
+  | 'output'
+  | 'interrupt'
+  | 'touch'
+  | 'dac';
 
 export function setActiveBlocklyBoardProfile(profileId: BoardProfileId): void {
   activeBoardProfileId = profileId;
@@ -95,6 +102,9 @@ export function registerCustomBlocks(): void {
   attachDynamicPinExtension('magia_pin_output', [{ fieldName: 'PIN', mode: 'output' }]);
   attachDynamicPinExtension('magia_pin_pwm', [{ fieldName: 'PIN', mode: 'pwm' }]);
   attachDynamicPinExtension('magia_pin_analog', [{ fieldName: 'PIN', mode: 'analog' }]);
+  attachDynamicPinExtension('magia_pin_interrupt', [{ fieldName: 'PIN', mode: 'interrupt' }]);
+  attachDynamicPinExtension('magia_pin_touch', [{ fieldName: 'PIN', mode: 'touch' }]);
+  attachDynamicPinExtension('magia_pin_dac', [{ fieldName: 'PIN', mode: 'dac' }]);
   attachDynamicPinExtension('magia_pins_ultrasonic', [
     { fieldName: 'TRIG', mode: 'output' },
     { fieldName: 'ECHO', mode: 'digital' },
@@ -568,6 +578,236 @@ export function registerCustomBlocks(): void {
       nextStatement: null,
       style: 'modules_blocks',
       tooltip: 'Reproduce una pista MP3 desde la MicroSD usando un módulo DFPlayer Mini por UART.',
+    },
+
+    // =========================================================================
+    // NUEVAS FAMILIAS ESTILO MAKECODE ADAPTADAS POR CAPACIDADES DE PLACA
+    // =========================================================================
+
+    // --- 📶 Wi-Fi & IoT (ESP8266 / ESP32) ---
+    {
+      type: 'magia_wifi_connect',
+      message0: '📶 Conectar Wi-Fi SSID %1 clave %2',
+      args0: [
+        { type: 'input_value', name: 'SSID', check: 'String' },
+        { type: 'input_value', name: 'PASS', check: 'String' },
+      ],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'wifi_blocks',
+      tooltip: 'Conecta la placa (ESP8266 / ESP32) a una red Wi-Fi con timeout seguro de 15 s.',
+    },
+    {
+      type: 'magia_wifi_is_connected',
+      message0: '📶 ¿Wi-Fi conectado?',
+      output: 'Boolean',
+      style: 'wifi_blocks',
+      tooltip: 'Devuelve verdadero si la placa mantiene conexión activa a la red Wi-Fi.',
+    },
+    {
+      type: 'magia_wifi_local_ip',
+      message0: '📶 Dirección IP local',
+      output: 'String',
+      style: 'wifi_blocks',
+      tooltip: 'Obtiene la dirección IP local asignada al módulo Wi-Fi.',
+    },
+    {
+      type: 'magia_http_get',
+      message0: '🌐 Petición HTTP GET a %1',
+      args0: [{ type: 'input_value', name: 'URL', check: 'String' }],
+      inputsInline: true,
+      output: 'String',
+      style: 'wifi_blocks',
+      tooltip: 'Realiza una petición HTTP GET segura y devuelve el cuerpo de respuesta como texto.',
+    },
+
+    // --- 🔵 Bluetooth (ESP32 Classic / BLE) ---
+    {
+      type: 'magia_bt_init',
+      message0: '🔵 Iniciar Bluetooth nombre %1',
+      args0: [{ type: 'input_value', name: 'NAME', check: 'String' }],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'bluetooth_blocks',
+      tooltip: 'Inicia BluetoothSerial (ESP32 DevKit) o servicio Nordic UART BLE (ESP32-S3/C3).',
+    },
+    {
+      type: 'magia_bt_send',
+      message0: '🔵 Enviar texto por Bluetooth %1',
+      args0: [{ type: 'input_value', name: 'MESSAGE' }],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'bluetooth_blocks',
+      tooltip: 'Transmite un texto o dato numérico al dispositivo emparejado por Bluetooth.',
+    },
+    {
+      type: 'magia_bt_on_receive',
+      message0: '🔵 Al recibir dato por Bluetooth (btData) %1 %2',
+      args0: [
+        { type: 'input_dummy' },
+        { type: 'input_statement', name: 'DO' },
+      ],
+      style: 'bluetooth_blocks',
+      tooltip: 'Bloque evento: ejecuta los bloques internos cada vez que llega una trama por Bluetooth (variable btData).',
+    },
+
+    // --- ⚡ Interrupciones Hardware ---
+    {
+      type: 'magia_irq_attach',
+      message0: '⚡ Al detectar interrupción en pin %1 flanco %2 %3 %4',
+      args0: [
+        { type: 'field_dropdown', name: 'PIN', options: FALLBACK_OPT },
+        {
+          type: 'field_dropdown',
+          name: 'EDGE',
+          options: [
+            ['Subida (RISING)', 'RISING'],
+            ['Bajada (FALLING)', 'FALLING'],
+            ['Cambio (CHANGE)', 'CHANGE'],
+          ],
+        },
+        { type: 'input_dummy' },
+        { type: 'input_statement', name: 'DO' },
+      ],
+      extensions: ['magia_pin_interrupt'],
+      style: 'interrupt_blocks',
+      tooltip: 'Bloque evento hardware: genera una rutina de interrupción externa (IRAM_ATTR / pin.irq) en el pin seleccionado.',
+    },
+    {
+      type: 'magia_irq_global',
+      message0: '⚡ Interrupciones globales %1',
+      args0: [
+        {
+          type: 'field_dropdown',
+          name: 'ACTION',
+          options: [
+            ['Habilitar (interrupts)', 'ENABLE'],
+            ['Deshabilitar (noInterrupts)', 'DISABLE'],
+          ],
+        },
+      ],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'interrupt_blocks',
+      tooltip: 'Activa o desactiva temporalmente las interrupciones globales del procesador.',
+    },
+
+    // --- ⏱️ Timers & Contadores ---
+    {
+      type: 'magia_timer_every',
+      message0: '⏱️ Ejecutar cada %1 ms (Timer no bloqueante) %2 %3',
+      args0: [
+        { type: 'input_value', name: 'MS', check: 'Number' },
+        { type: 'input_dummy' },
+        { type: 'input_statement', name: 'DO' },
+      ],
+      inputsInline: true,
+      style: 'timer_blocks',
+      tooltip: 'Bloque evento periódico no bloqueante: usa Ticker en ESP8266/ESP32, millis() en AVR/STM32 y machine.Timer en MicroPython.',
+    },
+    {
+      type: 'magia_millis_read',
+      message0: '⏱️ Tiempo activo (ms)',
+      output: 'Number',
+      style: 'timer_blocks',
+      tooltip: 'Devuelve los milisegundos transcurridos desde el encendido de la placa (millis / ticks_ms).',
+    },
+    {
+      type: 'magia_pulse_counter',
+      message0: '⏱️ Contador de pulsos en pin %1 flanco %2',
+      args0: [
+        { type: 'field_dropdown', name: 'PIN', options: FALLBACK_OPT },
+        {
+          type: 'field_dropdown',
+          name: 'EDGE',
+          options: [
+            ['Subida (RISING)', 'RISING'],
+            ['Bajada (FALLING)', 'FALLING'],
+            ['Cambio (CHANGE)', 'CHANGE'],
+          ],
+        },
+      ],
+      extensions: ['magia_pin_interrupt'],
+      inputsInline: true,
+      output: 'Number',
+      style: 'timer_blocks',
+      tooltip: 'Cuenta pulsos/flancos por interrupción hardware usando un contador atómico (volatile uint32_t).',
+    },
+
+    // --- 🎚️ PWM & Señales Analógicas de Salida ---
+    {
+      type: 'magia_pwm_percent',
+      message0: '🎚️ Escribir PWM en pin %1 ciclo útil %2 %',
+      args0: [
+        { type: 'field_dropdown', name: 'PIN', options: FALLBACK_OPT },
+        { type: 'input_value', name: 'DUTY', check: 'Number' },
+      ],
+      extensions: ['magia_pin_pwm'],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'pwm_blocks',
+      tooltip: 'Aplica señal PWM (0–100%) escalando automáticamente a 0–1023 (ESP/STM32) o 0–255 (Arduino AVR).',
+    },
+    {
+      type: 'magia_pwm_freq',
+      message0: '🎚️ Configurar frecuencia PWM %1 Hz',
+      args0: [{ type: 'input_value', name: 'FREQ', check: 'Number' }],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'pwm_blocks',
+      tooltip: 'Ajusta la frecuencia base de los canales PWM (analogWriteFreq en ESP8266 / analogWriteFrequency en ESP32).',
+    },
+    {
+      type: 'magia_dac_write',
+      message0: '🎚️ Salida DAC real pin %1 voltaje %2 V',
+      args0: [
+        { type: 'field_dropdown', name: 'PIN', options: FALLBACK_OPT },
+        { type: 'input_value', name: 'VOLTS', check: 'Number' },
+      ],
+      extensions: ['magia_pin_dac'],
+      inputsInline: true,
+      previousStatement: null,
+      nextStatement: null,
+      style: 'pwm_blocks',
+      tooltip: 'Genera voltaje analógico real (0.0V – 3.3V) mediante el DAC interno de 8 bits (solo ESP32 GPIO 25/26).',
+    },
+
+    // --- 📊 ADC & Sensores Internos ---
+    {
+      type: 'magia_adc_raw',
+      message0: '📊 Leer ADC crudo en pin %1',
+      args0: [{ type: 'field_dropdown', name: 'PIN', options: FALLBACK_OPT }],
+      extensions: ['magia_pin_analog'],
+      inputsInline: true,
+      output: 'Number',
+      style: 'adc_blocks',
+      tooltip: 'Lee el valor entero crudo del conversor analógico-digital (0–1023 en 10 bits o 0–4095 en 12 bits).',
+    },
+    {
+      type: 'magia_adc_voltage',
+      message0: '📊 Leer voltaje real en pin %1 (V)',
+      args0: [{ type: 'field_dropdown', name: 'PIN', options: FALLBACK_OPT }],
+      extensions: ['magia_pin_analog'],
+      inputsInline: true,
+      output: 'Number',
+      style: 'adc_blocks',
+      tooltip: 'Convierte la lectura ADC a voltios reales según la resolución y voltaje de referencia de la placa activa.',
+    },
+    {
+      type: 'magia_touch_read',
+      message0: '📊 Leer sensor táctil capacitivo en pin %1',
+      args0: [{ type: 'field_dropdown', name: 'PIN', options: FALLBACK_OPT }],
+      extensions: ['magia_pin_touch'],
+      inputsInline: true,
+      output: 'Number',
+      style: 'adc_blocks',
+      tooltip: 'Lee el valor capacitivo de un pin táctil integrado (touchRead, exclusivo de ESP32 / ESP32-S3).',
     },
   ]);
 }

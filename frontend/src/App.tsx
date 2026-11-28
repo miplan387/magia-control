@@ -40,6 +40,9 @@ const MyProjects = lazy(() =>
 const BlocksEditorPage = lazy(() =>
   import('./pages/BlocksEditorPage').then((m) => ({ default: m.BlocksEditorPage })),
 );
+const CodeEditorPage = lazy(() =>
+  import('./pages/CodeEditorPage').then((m) => ({ default: m.CodeEditorPage })),
+);
 const SchematicsEditorPage = lazy(() =>
   import('./pages/SchematicsEditorPage').then((m) => ({ default: m.SchematicsEditorPage })),
 );
@@ -144,6 +147,14 @@ export const App: React.FC = () => {
                 element={
                   <ProtectedRoute>
                     <BlocksEditorPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/code"
+                element={
+                  <ProtectedRoute>
+                    <CodeEditorPage />
                   </ProtectedRoute>
                 }
               />

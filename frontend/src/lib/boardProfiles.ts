@@ -47,6 +47,18 @@ export interface IntegratedOledConfig {
   sclLabel: string;
 }
 
+export interface BoardSiliconCapabilities {
+  wifi: boolean;
+  bluetooth: 'none' | 'classic_and_ble' | 'ble_only';
+  adcResolutionBits: 10 | 12;
+  adcPins: string[];
+  pwmPins: string[];
+  pwmMaxDuty: number;
+  interruptPins: string[];
+  touchPins: string[];
+  dacPins: string[];
+}
+
 export interface BoardProfile {
   id: BoardProfileId;
   name: string;
@@ -61,6 +73,7 @@ export interface BoardProfile {
   i2cDefault: { sda: string; scl: string };
   hasIntegratedOled?: boolean;
   oledConfig?: IntegratedOledConfig;
+  capabilities: BoardSiliconCapabilities;
   accentColor: string;
   pcbColor: string;
   bomName: string;
@@ -80,6 +93,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
     logicNote: 'Lógica 3.3V · Wi-Fi + BLE · GPIO 34/35/36/39 solo entrada',
     ledBuiltinPin: '2',
     i2cDefault: { sda: '21', scl: '22' },
+    capabilities: {
+      wifi: true,
+      bluetooth: 'classic_and_ble',
+      adcResolutionBits: 12,
+      adcPins: ['32', '33', '34', '35', '36', '39'],
+      pwmPins: ['2', '4', '5', '12', '13', '14', '15', '16', '17', '18', '19', '21', '22', '23', '25', '26', '27', '32', '33'],
+      pwmMaxDuty: 1023,
+      interruptPins: ['4', '5', '12', '13', '14', '15', '16', '17', '18', '19', '21', '22', '23', '25', '26', '27', '32', '33', '34', '35', '36', '39'],
+      touchPins: ['4', '2', '15', '13', '12', '14', '27', '33', '32'],
+      dacPins: ['25', '26'],
+    },
     accentColor: '#00D4FF',
     pcbColor: '#0B2E33',
     bomName: 'ESP32 DevKit V1 (30 pines)',
@@ -132,6 +156,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
     logicNote: 'Lógica 3.3V · USB OTG nativo · LED RGB NeoPixel en GPIO 48',
     ledBuiltinPin: '48',
     i2cDefault: { sda: '8', scl: '9' },
+    capabilities: {
+      wifi: true,
+      bluetooth: 'ble_only',
+      adcResolutionBits: 12,
+      adcPins: ['1', '2', '4', '5', '6', '7'],
+      pwmPins: ['1', '2', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '21', '48'],
+      pwmMaxDuty: 1023,
+      interruptPins: ['1', '2', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '21'],
+      touchPins: ['1', '2', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14'],
+      dacPins: [],
+    },
     accentColor: '#38BDF8',
     pcbColor: '#0C2A3B',
     bomName: 'ESP32-S3 DevKitC-1',
@@ -177,6 +212,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
     ledBuiltinPin: '8',
     ledActiveLow: true,
     i2cDefault: { sda: '6', scl: '7' },
+    capabilities: {
+      wifi: true,
+      bluetooth: 'ble_only',
+      adcResolutionBits: 12,
+      adcPins: ['0', '1', '2', '3', '4'],
+      pwmPins: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+      pwmMaxDuty: 1023,
+      interruptPins: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '10'],
+      touchPins: [],
+      dacPins: [],
+    },
     accentColor: '#2DD4BF',
     pcbColor: '#0A2E2A',
     bomName: 'ESP32-C3 SuperMini',
@@ -214,6 +260,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
     ledBuiltinPin: '2',
     ledActiveLow: true,
     i2cDefault: { sda: '4', scl: '5' },
+    capabilities: {
+      wifi: true,
+      bluetooth: 'none',
+      adcResolutionBits: 10,
+      adcPins: ['A0'],
+      pwmPins: ['5', '4', '0', '2', '14', '12', '13', '15'],
+      pwmMaxDuty: 1023,
+      interruptPins: ['5', '4', '14', '12', '13'],
+      touchPins: [],
+      dacPins: [],
+    },
     accentColor: '#14B8A6',
     pcbColor: '#0A2930',
     bomName: 'ESP8266 NodeMCU v3 (CH340)',
@@ -249,6 +306,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
     ledBuiltinPin: '2',
     ledActiveLow: true,
     i2cDefault: { sda: '4', scl: '5' },
+    capabilities: {
+      wifi: true,
+      bluetooth: 'none',
+      adcResolutionBits: 10,
+      adcPins: ['A0'],
+      pwmPins: ['5', '4', '0', '2', '14', '12', '13', '15'],
+      pwmMaxDuty: 1023,
+      interruptPins: ['5', '4', '14', '12', '13'],
+      touchPins: [],
+      dacPins: [],
+    },
     accentColor: '#06B6D4',
     pcbColor: '#0A2738',
     bomName: 'Wemos D1 Mini (ESP8266)',
@@ -294,6 +362,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
       sdaLabel: 'D6 / GPIO14',
       sclLabel: 'D5 / GPIO12',
     },
+    capabilities: {
+      wifi: true,
+      bluetooth: 'none',
+      adcResolutionBits: 10,
+      adcPins: ['A0'],
+      pwmPins: ['5', '4', '0', '2', '13', '15'],
+      pwmMaxDuty: 1023,
+      interruptPins: ['5', '4', '13'],
+      touchPins: [],
+      dacPins: [],
+    },
     accentColor: '#00F5D4',
     pcbColor: '#062C2E',
     bomName: 'Módulo NodeMCU ESP8266 con Pantalla OLED 0.96" (HW-364A)',
@@ -328,6 +407,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
     logicNote: 'Lógica 5V · PWM en D3, D5, D6, D9, D10, D11 · I2C en A4(SDA)/A5(SCL)',
     ledBuiltinPin: '13',
     i2cDefault: { sda: 'A4', scl: 'A5' },
+    capabilities: {
+      wifi: false,
+      bluetooth: 'none',
+      adcResolutionBits: 10,
+      adcPins: ['A0', 'A1', 'A2', 'A3', 'A4', 'A5'],
+      pwmPins: ['3', '5', '6', '9', '10', '11'],
+      pwmMaxDuty: 255,
+      interruptPins: ['2', '3'],
+      touchPins: [],
+      dacPins: [],
+    },
     accentColor: '#10B981',
     pcbColor: '#0A3B36',
     bomName: 'Arduino UNO R3 (ATmega328P)',
@@ -370,6 +460,17 @@ export const BOARD_PROFILES: Record<BoardProfileId, BoardProfile> = {
     ledBuiltinPin: 'PC13',
     ledActiveLow: true,
     i2cDefault: { sda: 'PB7', scl: 'PB6' },
+    capabilities: {
+      wifi: false,
+      bluetooth: 'none',
+      adcResolutionBits: 12,
+      adcPins: ['PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7', 'PB0', 'PB1'],
+      pwmPins: ['PA0', 'PA1', 'PA2', 'PA3', 'PA6', 'PA7', 'PB0', 'PB1', 'PB6', 'PB7', 'PB8', 'PB9'],
+      pwmMaxDuty: 1023,
+      interruptPins: ['PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7', 'PB0', 'PB1', 'PB6', 'PB7', 'PB8', 'PB9', 'PB10', 'PB11'],
+      touchPins: [],
+      dacPins: [],
+    },
     accentColor: '#FF00E5',
     pcbColor: '#111E42',
     bomName: 'STM32F103C8T6 BluePill',
@@ -443,13 +544,35 @@ export function findBoardPin(profile: BoardProfile, gpio: string): BoardPinDef |
 
 export function getDynamicPinOptions(
   profileId: BoardProfileId,
-  mode: 'digital' | 'analog' | 'pwm' | 'output' = 'digital',
+  mode: 'digital' | 'analog' | 'pwm' | 'output' | 'interrupt' | 'touch' | 'dac' = 'digital',
 ): [string, string][] {
   const profile = BOARD_PROFILES[profileId] || BOARD_PROFILES.esp32_devkit_v1;
+  const mapFromList = (list: string[], emptyLabel: string): [string, string][] => {
+    if (list.length === 0) return [[emptyLabel, 'NONE']];
+    return list.map((gpio) => {
+      const def = findBoardPin(profile, gpio);
+      return [def ? def.label : `GPIO ${gpio}`, gpio];
+    });
+  };
+
+  if (mode === 'analog') {
+    return mapFromList(profile.capabilities.adcPins, 'Sin ADC en placa');
+  }
+  if (mode === 'pwm') {
+    return mapFromList(profile.capabilities.pwmPins, 'Sin PWM en placa');
+  }
+  if (mode === 'interrupt') {
+    return mapFromList(profile.capabilities.interruptPins, 'Sin IRQ en placa');
+  }
+  if (mode === 'touch') {
+    return mapFromList(profile.capabilities.touchPins, 'Sin pin táctil en placa');
+  }
+  if (mode === 'dac') {
+    return mapFromList(profile.capabilities.dacPins, 'Sin DAC en placa');
+  }
+
   const selectable = profile.pins.filter((p) => {
     if (p.capabilities.includes('power') || p.capabilities.includes('gnd')) return false;
-    if (mode === 'analog') return p.capabilities.includes('adc');
-    if (mode === 'pwm') return p.capabilities.includes('pwm');
     if (mode === 'output') return p.capabilities.includes('digital');
     return p.capabilities.includes('digital') || p.capabilities.includes('adc');
   });

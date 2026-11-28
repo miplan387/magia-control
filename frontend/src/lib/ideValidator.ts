@@ -19,7 +19,10 @@ export type PinRoleType =
   | 'motor_in1'
   | 'motor_in2'
   | 'button'
-  | 'pot';
+  | 'pot'
+  | 'interrupt'
+  | 'touch'
+  | 'dac';
 
 export interface PinUsage {
   gpio: string;
@@ -53,6 +56,7 @@ export interface IdeValidationReport {
 const OUTPUT_ROLES = new Set<PinRoleType>([
   'output',
   'pwm',
+  'dac',
   'servo',
   'ultrasonic_trig',
   'relay',
@@ -589,6 +593,235 @@ export function validateWorkspaceERC(
             blockId: id,
             pinGpio: rx,
           });
+        }
+        break;
+      }
+
+      // --- Nuevos bloques MakeCode: Wi-Fi, Bluetooth, Interrupciones, Timers, PWM/DAC, ADC/Touch ---
+      case 'magia_wifi_connect':
+      case 'magia_wifi_is_connected':
+      case 'magia_wifi_local_ip':
+      case 'magia_http_get': {
+        if (!profile.capabilities.wifi) {
+          diagnostics.push({
+            id: `wifi-unsupported-${id}`,
+            severity: 'error',
+            code: 'WIFI_UNSUPPORTED',
+            title: `${profile.shortName} no dispone de Wi-Fi integrado`,
+            message: `Este bloque requiere una placa con radio Wi-Fi (ESP8266 o ESP32). Cambia la placa destino o retira el bloque.`,
+            blockId: id,
+          });
+        }
+        break;
+      }
+
+      case 'magia_bt_init':
+      case 'magia_bt_send':
+      case 'magia_bt_on_receive': {
+        if (profile.capabilities.bluetooth === 'none') {
+          diagnostics.push({
+            id: `bt-unsupported-${id}`,
+            severity: 'error',
+            code: 'BLUETOOTH_UNSUPPORTED',
+            title: `${profile.shortName} no dispone de Bluetooth integrado`,
+            message: `Bluetooth solo está disponible en placas ESP32 (DevKit V1: Classic+BLE, ESP32-S3/C3: BLE).`,
+            blockId: id,
+          });
+        }
+        break;
+      }
+
+      case 'magia_irq_attach':
+      case 'magia_pulse_counter': {
+        const pin = String(block.getFieldValue('PIN') || '');
+        if (pin && pin !== 'NONE') {
+          usages.push({
+            gpio: pin,
+            blockId: id,
+            blockType: t,
+            role: 'interrupt',
+            label: t === 'magia_pulse_counter' ? 'Contador de Pulsos (IRQ)' : 'Interrupción Hardware',
+          });
+          const supportsIrq = profile.capabilities.interruptPins.some(
+            (p) => p.toUpperCase() === pin.toUpperCase(),
+          );
+          if (!supportsIrq) {
+            diagnostics.push({
+              id: `no-irq-${id}-${pin}`,
+              severity: 'error',
+              code: 'NO_INTERRUPT_CAPABILITY',
+              title: `Pin ${pin} no soporta interrupciones en ${profile.shortName}`,
+              message: `Selecciona uno de los pines con soporte de interrupción hardware (${profile.capabilities.interruptPins.slice(0, 6).join(', ')}).`,
+              blockId: id,
+              pinGpio: pin,
+            });
+          }
+        }
+        break;
+      }
+
+      case 'magia_timer_every': {
+        const ms = readNumberLiteralInput(block, 'MS');
+        if (ms !== null && ms < 10) {
+          diagnostics.push({
+            id: `timer-fast-${id}`,
+            severity: 'warning',
+            code: 'TIMER_TOO_FAST',
+            title: 'Intervalo de Timer demasiado corto',
+            message: `Un periodo menor a 10 ms (${ms} ms) puede saturar el procesador o disparar el Watchdog.`,
+            blockId: id,
+          });
+        }
+        break;
+      }
+
+      case 'magia_pwm_percent': {
+        const pin = String(block.getFieldValue('PIN') || '');
+        if (pin && pin !== 'NONE') {
+          usages.push({
+            gpio: pin,
+            blockId: id,
+            blockType: t,
+            role: 'pwm',
+            label: 'Salida PWM (%)',
+          });
+          const supportsPwm = profile.capabilities.pwmPins.some(
+            (p) => p.toUpperCase() === pin.toUpperCase(),
+          );
+          const pinDef = findBoardPin(profile, pin);
+          if (pinDef && !pinDef.inputOnly && !supportsPwm) {
+            diagnostics.push({
+              id: `no-pwm-${id}-${pin}`,
+              severity: 'warning',
+              code: 'NO_PWM_CAPABILITY',
+              title: `Pin ${pinDef.shortLabel} sin salida PWM nativa`,
+              message: `En ${profile.shortName}, utiliza un pin compatible con PWM (${profile.capabilities.pwmPins.slice(0, 6).join(', ')}).`,
+              blockId: id,
+              pinGpio: pin,
+            });
+          }
+        }
+        const duty = readNumberLiteralInput(block, 'DUTY');
+        if (duty !== null && (duty < 0 || duty > 100)) {
+          diagnostics.push({
+            id: `pwm-pct-range-${id}`,
+            severity: 'warning',
+            code: 'PWM_PERCENT_RANGE',
+            title: 'Ciclo útil PWM fuera de rango',
+            message: `El ciclo útil (${duty}%) debe estar entre 0% y 100%.`,
+            blockId: id,
+            pinGpio: pin,
+          });
+        }
+        break;
+      }
+
+      case 'magia_pwm_freq': {
+        const freq = readNumberLiteralInput(block, 'FREQ');
+        if (freq !== null && (freq < 100 || freq > 40000)) {
+          diagnostics.push({
+            id: `pwm-freq-range-${id}`,
+            severity: 'warning',
+            code: 'PWM_FREQ_RANGE',
+            title: 'Frecuencia PWM fuera de rango recomendado',
+            message: `La frecuencia PWM (${freq} Hz) se recomienda entre 100 Hz y 40000 Hz.`,
+            blockId: id,
+          });
+        }
+        break;
+      }
+
+      case 'magia_dac_write': {
+        const pin = String(block.getFieldValue('PIN') || '');
+        if (profile.capabilities.dacPins.length === 0) {
+          diagnostics.push({
+            id: `dac-unsupported-${id}`,
+            severity: 'error',
+            code: 'DAC_UNSUPPORTED',
+            title: `${profile.shortName} no tiene DAC analógico real`,
+            message: 'La salida DAC real solo está disponible en ESP32 DevKit V1 (GPIO 25 y GPIO 26).',
+            blockId: id,
+          });
+        } else if (pin && pin !== 'NONE') {
+          usages.push({
+            gpio: pin,
+            blockId: id,
+            blockType: t,
+            role: 'dac',
+            label: 'Salida DAC Real',
+          });
+          if (!profile.capabilities.dacPins.some((p) => p.toUpperCase() === pin.toUpperCase())) {
+            diagnostics.push({
+              id: `invalid-dac-pin-${id}`,
+              severity: 'error',
+              code: 'NO_DAC_PIN',
+              title: `Pin ${pin} no es canal DAC`,
+              message: `Usa GPIO 25 o GPIO 26 para salida DAC real en ${profile.shortName}.`,
+              blockId: id,
+              pinGpio: pin,
+            });
+          }
+        }
+        const volts = readNumberLiteralInput(block, 'VOLTS');
+        if (volts !== null && (volts < 0 || volts > 3.3)) {
+          diagnostics.push({
+            id: `dac-volt-range-${id}`,
+            severity: 'warning',
+            code: 'DAC_VOLT_RANGE',
+            title: 'Voltaje DAC fuera de rango',
+            message: `El voltaje DAC (${volts}V) debe estar entre 0.0V y 3.3V.`,
+            blockId: id,
+            pinGpio: pin,
+          });
+        }
+        break;
+      }
+
+      case 'magia_adc_raw':
+      case 'magia_adc_voltage': {
+        const pin = String(block.getFieldValue('PIN') || '');
+        if (pin && pin !== 'NONE') {
+          usages.push({
+            gpio: pin,
+            blockId: id,
+            blockType: t,
+            role: 'adc',
+            label: t === 'magia_adc_voltage' ? 'Lectura Voltaje ADC' : 'Lectura ADC Cruda',
+          });
+        }
+        break;
+      }
+
+      case 'magia_touch_read': {
+        const pin = String(block.getFieldValue('PIN') || '');
+        if (profile.capabilities.touchPins.length === 0) {
+          diagnostics.push({
+            id: `touch-unsupported-${id}`,
+            severity: 'error',
+            code: 'TOUCH_UNSUPPORTED',
+            title: `${profile.shortName} no tiene pines táctiles capacitivos`,
+            message: 'Los sensores táctiles internos (touchRead) están disponibles en ESP32 DevKit V1 y ESP32-S3.',
+            blockId: id,
+          });
+        } else if (pin && pin !== 'NONE') {
+          usages.push({
+            gpio: pin,
+            blockId: id,
+            blockType: t,
+            role: 'touch',
+            label: 'Sensor Táctil Capacitivo',
+          });
+          if (!profile.capabilities.touchPins.some((p) => p.toUpperCase() === pin.toUpperCase())) {
+            diagnostics.push({
+              id: `no-touch-pin-${id}`,
+              severity: 'error',
+              code: 'NO_TOUCH_CAPABILITY',
+              title: `Pin ${pin} sin sensor táctil`,
+              message: `Usa un pin capacitivo válido en ${profile.shortName} (${profile.capabilities.touchPins.slice(0, 6).join(', ')}).`,
+              blockId: id,
+              pinGpio: pin,
+            });
+          }
         }
         break;
       }

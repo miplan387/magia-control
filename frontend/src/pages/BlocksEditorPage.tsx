@@ -66,7 +66,7 @@ import {
   registerCustomBlocks,
   setActiveBlocklyBoardProfile,
 } from '../blockly/customBlocks';
-import { BLOCK_TEMPLATES, BLOCKLY_TOOLBOX } from '../blockly/toolbox';
+import { BLOCK_TEMPLATES, getToolboxForBoard } from '../blockly/toolbox';
 import {
   CONTROL_MAGIA_DARK_THEME,
   CONTROL_MAGIA_LIGHT_THEME,
@@ -110,7 +110,9 @@ export const BlocksEditorPage: React.FC = () => {
     boardProfileId,
     boardProfile,
     language,
-    generatedCode,
+    blocksCode,
+    manualCode,
+    activeCodeSource,
     schematicData,
     validationReport,
     pinoutInspected,
@@ -119,7 +121,9 @@ export const BlocksEditorPage: React.FC = () => {
     upsertProjectLocal,
     setBoardProfileId,
     setLanguage,
-    setGeneratedCode,
+    setBlocksCode,
+    setActiveCodeSource,
+    syncFromBlocks,
     setBlocksDataLive,
     setValidationReport,
     markPinoutInspected,
@@ -223,7 +227,10 @@ export const BlocksEditorPage: React.FC = () => {
   useEffect(() => {
     activeProfileRef.current = boardProfileId;
     setActiveBlocklyBoardProfile(boardProfileId);
-    refreshWorkspacePinDropdowns(workspaceRef.current);
+    if (workspaceRef.current) {
+      workspaceRef.current.updateToolbox(getToolboxForBoard(boardProfileId));
+      refreshWorkspacePinDropdowns(workspaceRef.current);
+    }
   }, [boardProfileId]);
 
   useEffect(() => {
@@ -245,7 +252,7 @@ export const BlocksEditorPage: React.FC = () => {
           boardType: boardProfile.backendBoardType,
           boardProfileId: boardProfile.id,
           boardName: boardProfile.name,
-          codeData: generatedCode.slice(0, 1600),
+          codeData: blocksCode.slice(0, 1600),
           schematicSummary: buildSchematicSummary(schematicData || activeProject?.schematicData),
           ercErrors: validationReport.errorCount,
           ercWarnings: validationReport.warningCount,
@@ -259,7 +266,7 @@ export const BlocksEditorPage: React.FC = () => {
     activeProject?.schematicData,
     schematicData,
     boardProfile,
-    generatedCode,
+    blocksCode,
     validationReport.errorCount,
     validationReport.warningCount,
   ]);
@@ -300,22 +307,25 @@ export const BlocksEditorPage: React.FC = () => {
     }, 150);
   }, [runValidationNow]);
 
-  const recomputeCode = useCallback(() => {
-    const ws = workspaceRef.current;
-    if (!ws) return '';
-    try {
-      const code = generateCodeFromWorkspace(
-        ws,
-        languageRef.current,
-        activeProfileRef.current,
-      );
-      setGeneratedCode(code);
-      return code;
-    } catch (err) {
-      console.error('Error al generar código:', err);
-      return '';
-    }
-  }, [setGeneratedCode]);
+  const recomputeCode = useCallback(
+    (activateBlocksSource = false) => {
+      const ws = workspaceRef.current;
+      if (!ws) return '';
+      try {
+        const code = generateCodeFromWorkspace(
+          ws,
+          languageRef.current,
+          activeProfileRef.current,
+        );
+        setBlocksCode(code, activateBlocksSource);
+        return code;
+      } catch (err) {
+        console.error('Error al generar código:', err);
+        return '';
+      }
+    },
+    [setBlocksCode],
+  );
 
   // Inicializar workspace de Blockly
   useEffect(() => {
@@ -325,7 +335,7 @@ export const BlocksEditorPage: React.FC = () => {
     setActiveBlocklyBoardProfile(activeProfileRef.current);
 
     const workspace = Blockly.inject(container, {
-      toolbox: BLOCKLY_TOOLBOX,
+      toolbox: getToolboxForBoard(activeProfileRef.current),
       theme: isDark ? CONTROL_MAGIA_DARK_THEME : CONTROL_MAGIA_LIGHT_THEME,
       renderer: 'zelos',
       grid: {
@@ -354,7 +364,13 @@ export const BlocksEditorPage: React.FC = () => {
 
     const handleChange = (event: Blockly.Events.Abstract) => {
       if (event.isUiEvent) return;
-      recomputeCode();
+      const isUserBlockMutation =
+        !isHydratingRef.current &&
+        (event.type === Blockly.Events.BLOCK_CHANGE ||
+          event.type === Blockly.Events.BLOCK_CREATE ||
+          event.type === Blockly.Events.BLOCK_DELETE ||
+          event.type === Blockly.Events.BLOCK_MOVE);
+      recomputeCode(isUserBlockMutation);
       scheduleValidation();
       if (!isHydratingRef.current) {
         setHasUnsavedChanges(true);
@@ -636,7 +652,7 @@ export const BlocksEditorPage: React.FC = () => {
     Blockly.serialization.workspaces.load(starterState, ws);
     refreshWorkspacePinDropdowns(ws);
     setBlocksDataLive(Blockly.serialization.workspaces.save(ws));
-    recomputeCode();
+    recomputeCode(true);
     runValidationNow();
     setHasUnsavedChanges(true);
     setSnackbar({
@@ -652,7 +668,7 @@ export const BlocksEditorPage: React.FC = () => {
     ws.clear();
     Blockly.serialization.workspaces.load(syncedState, ws);
     refreshWorkspacePinDropdowns(ws);
-    recomputeCode();
+    recomputeCode(true);
     runValidationNow();
     setHasUnsavedChanges(true);
     setTemplateAnchorEl(null);
@@ -669,14 +685,14 @@ export const BlocksEditorPage: React.FC = () => {
     const ws = workspaceRef.current;
     if (!ws) return;
     ws.clear();
-    recomputeCode();
+    recomputeCode(true);
     runValidationNow();
     setHasUnsavedChanges(true);
   };
 
   const handleCopyCode = async () => {
     try {
-      await navigator.clipboard.writeText(generatedCode);
+      await navigator.clipboard.writeText(blocksCode);
       setSnackbar({ open: true, message: 'Código copiado al portapapeles.' });
     } catch {
       setSnackbar({ open: true, message: 'No se pudo copiar al portapapeles.' });
@@ -688,7 +704,7 @@ export const BlocksEditorPage: React.FC = () => {
     const baseName = (activeProject?.name || 'control_magia_sketch')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_');
-    const blob = new Blob([generatedCode], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([blocksCode], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -767,7 +783,11 @@ export const BlocksEditorPage: React.FC = () => {
     }
   };
 
-  const codeLines = generatedCode.split('\n');
+  const codeLines = blocksCode.split('\n');
+  const hasManualCodeDivergence =
+    activeCodeSource === 'code' &&
+    manualCode.trim().length > 0 &&
+    manualCode.trim() !== blocksCode.trim();
   const totalErcAlerts = validationReport.errorCount + validationReport.warningCount;
 
   return (
@@ -995,6 +1015,67 @@ export const BlocksEditorPage: React.FC = () => {
               variant="outlined"
               sx={{ fontWeight: 600 }}
             />
+
+            {/* Indicadores dinámicos de capacidades MakeCode de la placa activa */}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+              <Chip
+                size="small"
+                variant="outlined"
+                color={boardProfile.capabilities.wifi ? 'info' : 'default'}
+                label={boardProfile.capabilities.wifi ? '📶 Wi-Fi' : 'Sin Wi-Fi'}
+                sx={{ height: 22, fontSize: '0.7rem', fontWeight: 700, opacity: boardProfile.capabilities.wifi ? 1 : 0.55 }}
+              />
+              <Chip
+                size="small"
+                variant="outlined"
+                color={boardProfile.capabilities.bluetooth !== 'none' ? 'primary' : 'default'}
+                label={
+                  boardProfile.capabilities.bluetooth === 'classic_and_ble'
+                    ? '🔵 BT + BLE'
+                    : boardProfile.capabilities.bluetooth === 'ble_only'
+                      ? '🔵 BLE'
+                      : 'Sin BT'
+                }
+                sx={{
+                  height: 22,
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  opacity: boardProfile.capabilities.bluetooth !== 'none' ? 1 : 0.55,
+                }}
+              />
+              <Chip
+                size="small"
+                variant="outlined"
+                color="success"
+                label={`📊 ADC ${boardProfile.capabilities.adcResolutionBits}b (${boardProfile.capabilities.adcPins.length})`}
+                sx={{ height: 22, fontSize: '0.7rem', fontWeight: 700 }}
+              />
+              <Chip
+                size="small"
+                variant="outlined"
+                color="secondary"
+                label={`🎚️ PWM 0–${boardProfile.capabilities.pwmMaxDuty}`}
+                sx={{ height: 22, fontSize: '0.7rem', fontWeight: 700 }}
+              />
+              {boardProfile.capabilities.dacPins.length > 0 && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  label={`DAC (${boardProfile.capabilities.dacPins.length})`}
+                  sx={{ height: 22, fontSize: '0.7rem', fontWeight: 700 }}
+                />
+              )}
+              {boardProfile.capabilities.touchPins.length > 0 && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  color="info"
+                  label={`Touch (${boardProfile.capabilities.touchPins.length})`}
+                  sx={{ height: 22, fontSize: '0.7rem', fontWeight: 700 }}
+                />
+              )}
+            </Box>
           </Box>
 
           {/* Derecha: Lenguaje + Guardar + Código + Esquemáticos + Simular + Cargar */}
@@ -1268,6 +1349,34 @@ export const BlocksEditorPage: React.FC = () => {
                   </Box>
 
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Tooltip title="Enviar este código de Bloques al Editor de Código y marcarlo como fuente activa">
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<SyncRoundedIcon sx={{ fontSize: 15 }} />}
+                        onClick={() => {
+                          const fresh = recomputeCode(true);
+                          if (fresh) {
+                            syncFromBlocks();
+                          }
+                          setSnackbar({
+                            open: true,
+                            message: '🔄 Bloques sincronizados al Editor de Código como fuente activa.',
+                          });
+                        }}
+                        sx={{
+                          py: 0.25,
+                          px: 1,
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          color: '#00F5D4',
+                          borderColor: 'rgba(0, 245, 212, 0.4)',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        🔄 Sincronizar a Código
+                      </Button>
+                    </Tooltip>
                     <Tooltip title="Ver Pines del Módulo y Diagnóstico ERC">
                       <IconButton
                         size="small"
@@ -1289,6 +1398,55 @@ export const BlocksEditorPage: React.FC = () => {
                     </Tooltip>
                   </Box>
                 </Box>
+
+                {hasManualCodeDivergence && (
+                  <Alert
+                    severity="warning"
+                    sx={{
+                      borderRadius: 0,
+                      py: 0.5,
+                      bgcolor: 'rgba(245, 158, 11, 0.16)',
+                      color: '#FDE68A',
+                      borderBottom: '1px solid rgba(251, 191, 36, 0.45)',
+                      '& .MuiAlert-icon': { color: '#FBBF24' },
+                    }}
+                  >
+                    <Typography variant="caption" sx={{ display: 'block', fontWeight: 700, mb: 0.5 }}>
+                      El Editor de Código tiene ediciones manuales distintas a estos bloques.
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        color="warning"
+                        onClick={() => {
+                          setActiveCodeSource('blocks');
+                          setSnackbar({
+                            open: true,
+                            message: '🧩 Bloques activados como fuente principal para Simulador y Hardware.',
+                          });
+                        }}
+                        sx={{ py: 0.2, fontSize: '0.7rem', fontWeight: 800, color: '#020617' }}
+                      >
+                        Usar Bloques como fuente activa
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() =>
+                          navigate(
+                            activeProjectId
+                              ? `/code?projectId=${encodeURIComponent(activeProjectId)}`
+                              : '/code',
+                          )
+                        }
+                        sx={{ py: 0.2, fontSize: '0.7rem', color: '#FDE68A', borderColor: 'rgba(251, 191, 36, 0.55)' }}
+                      >
+                        Ir al Editor de Código
+                      </Button>
+                    </Box>
+                  </Alert>
+                )}
 
                 <Box
                   component="pre"

@@ -1,6 +1,50 @@
-export const BLOCKLY_TOOLBOX = {
-  kind: 'categoryToolbox',
-  contents: [
+import type * as Blockly from 'blockly';
+import { getBoardProfile } from '../lib/boardProfiles';
+import type { BoardProfileId } from '../lib/boardProfiles';
+
+export function getToolboxForBoard(
+  profileId: BoardProfileId = 'esp32_devkit_v1',
+): Blockly.utils.toolbox.ToolboxInfo {
+  const profile = getBoardProfile(profileId);
+  const caps = profile.capabilities;
+
+  const pwmBlocks: Blockly.utils.toolbox.FlyoutItemInfoArray = [
+    {
+      kind: 'block',
+      type: 'magia_pwm_percent',
+      inputs: {
+        DUTY: { shadow: { type: 'math_number', fields: { NUM: 50 } } },
+      },
+    },
+    {
+      kind: 'block',
+      type: 'magia_pwm_freq',
+      inputs: {
+        FREQ: { shadow: { type: 'math_number', fields: { NUM: 1000 } } },
+      },
+    },
+  ];
+
+  if (caps.dacPins.length > 0) {
+    pwmBlocks.push({
+      kind: 'block',
+      type: 'magia_dac_write',
+      inputs: {
+        VOLTS: { shadow: { type: 'math_number', fields: { NUM: 1.65 } } },
+      },
+    });
+  }
+
+  const adcBlocks: Blockly.utils.toolbox.FlyoutItemInfoArray = [
+    { kind: 'block', type: 'magia_adc_raw' },
+    { kind: 'block', type: 'magia_adc_voltage' },
+  ];
+
+  if (caps.touchPins.length > 0) {
+    adcBlocks.push({ kind: 'block', type: 'magia_touch_read' });
+  }
+
+  const contents: Blockly.utils.toolbox.ToolboxItemInfo[] = [
     {
       kind: 'category',
       name: 'Programa',
@@ -123,6 +167,103 @@ export const BLOCKLY_TOOLBOX = {
       ],
     },
     { kind: 'sep' },
+  ];
+
+  // Categorías dinámicas estilo MakeCode según capacidades reales del silicio
+  if (caps.wifi) {
+    contents.push({
+      kind: 'category',
+      name: '📶 Wi-Fi & IoT',
+      categorystyle: 'wifi_category',
+      contents: [
+        {
+          kind: 'block',
+          type: 'magia_wifi_connect',
+          inputs: {
+            SSID: { shadow: { type: 'text', fields: { TEXT: 'MiRedWiFi' } } },
+            PASS: { shadow: { type: 'text', fields: { TEXT: 'ClaveSegura123' } } },
+          },
+        },
+        { kind: 'block', type: 'magia_wifi_is_connected' },
+        { kind: 'block', type: 'magia_wifi_local_ip' },
+        {
+          kind: 'block',
+          type: 'magia_http_get',
+          inputs: {
+            URL: { shadow: { type: 'text', fields: { TEXT: 'https://httpbin.org/get' } } },
+          },
+        },
+      ],
+    });
+  }
+
+  if (caps.bluetooth !== 'none') {
+    contents.push({
+      kind: 'category',
+      name: caps.bluetooth === 'classic_and_ble' ? '🔵 Bluetooth' : '🔵 Bluetooth BLE',
+      categorystyle: 'bluetooth_category',
+      contents: [
+        {
+          kind: 'block',
+          type: 'magia_bt_init',
+          inputs: {
+            NAME: { shadow: { type: 'text', fields: { TEXT: 'MagIA-ESP32' } } },
+          },
+        },
+        {
+          kind: 'block',
+          type: 'magia_bt_send',
+          inputs: {
+            MESSAGE: { shadow: { type: 'text', fields: { TEXT: 'Hola desde ESP32' } } },
+          },
+        },
+        { kind: 'block', type: 'magia_bt_on_receive' },
+      ],
+    });
+  }
+
+  if (caps.interruptPins.length > 0) {
+    contents.push({
+      kind: 'category',
+      name: '⚡ Interrupciones',
+      categorystyle: 'interrupt_category',
+      contents: [
+        { kind: 'block', type: 'magia_irq_attach' },
+        { kind: 'block', type: 'magia_irq_global' },
+      ],
+    });
+  }
+
+  contents.push(
+    {
+      kind: 'category',
+      name: '⏱️ Timers',
+      categorystyle: 'timer_category',
+      contents: [
+        {
+          kind: 'block',
+          type: 'magia_timer_every',
+          inputs: {
+            MS: { shadow: { type: 'math_number', fields: { NUM: 1000 } } },
+          },
+        },
+        { kind: 'block', type: 'magia_millis_read' },
+        { kind: 'block', type: 'magia_pulse_counter' },
+      ],
+    },
+    {
+      kind: 'category',
+      name: '🎚️ PWM & Analógico',
+      categorystyle: 'pwm_category',
+      contents: pwmBlocks,
+    },
+    {
+      kind: 'category',
+      name: '📊 ADC & Sensores',
+      categorystyle: 'adc_category',
+      contents: adcBlocks,
+    },
+    { kind: 'sep' },
     {
       kind: 'category',
       name: 'Control',
@@ -191,8 +332,15 @@ export const BLOCKLY_TOOLBOX = {
       categorystyle: 'procedure_category',
       custom: 'PROCEDURE',
     },
-  ],
-};
+  );
+
+  return {
+    kind: 'categoryToolbox' as const,
+    contents,
+  };
+}
+
+export const BLOCKLY_TOOLBOX = getToolboxForBoard('esp32_devkit_v1');
 
 export interface BlockTemplate {
   id: string;

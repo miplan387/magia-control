@@ -25,6 +25,46 @@ import type { SchematicPayload } from '../lib/projectSync';
 import { useAuth } from './AuthContext';
 
 export const IDE_ASSISTANT_MODE_STORAGE_KEY = 'magia_ide_assistant_mode';
+const IDE_CODE_STATE_STORAGE_PREFIX = 'magia_ide_code_state_';
+
+export type IdeCodeLanguage = 'arduino' | 'esp_idf' | 'micropython';
+export type IdeCodeLanguageInput = IdeCodeLanguage | 'cpp' | 'python';
+export type ActiveCodeSource = 'blocks' | 'code';
+
+interface PersistedCodeState {
+  activeCodeSource: ActiveCodeSource;
+  manualCode: string;
+}
+
+function readPersistedCodeState(projectId: string): PersistedCodeState | null {
+  try {
+    const raw = localStorage.getItem(`${IDE_CODE_STATE_STORAGE_PREFIX}${projectId || 'default'}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedCodeState>;
+    const source: ActiveCodeSource = parsed.activeCodeSource === 'code' ? 'code' : 'blocks';
+    const manual = typeof parsed.manualCode === 'string' ? parsed.manualCode : '';
+    return { activeCodeSource: source, manualCode: manual };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedCodeState(projectId: string, state: PersistedCodeState): void {
+  try {
+    localStorage.setItem(
+      `${IDE_CODE_STATE_STORAGE_PREFIX}${projectId || 'default'}`,
+      JSON.stringify(state),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function normalizeIdeCodeLanguage(input?: string | null): IdeCodeLanguage {
+  if (input === 'micropython' || input === 'python') return 'micropython';
+  if (input === 'esp_idf') return 'esp_idf';
+  return 'arduino';
+}
 
 export interface IdeWorkspaceContextValue {
   projects: Project[];
@@ -41,7 +81,21 @@ export interface IdeWorkspaceContextValue {
   boardProfileId: BoardProfileId;
   boardProfile: BoardProfile;
   language: CodeLanguage;
+  codeLanguage: IdeCodeLanguage;
+  /** Código fuente efectivo que usan Simulador y Hardware (manualCode si activeCodeSource === 'code', si no blocksCode) */
+  effectiveCode: string;
+  /** Alias de effectiveCode para compatibilidad total */
   generatedCode: string;
+  /** Código generado siempre en vivo por Blockly */
+  blocksCode: string;
+  /** Alias de blocksCode */
+  blocksGeneratedCode: string;
+  /** Código editado manualmente en CodeEditorPage */
+  manualCode: string;
+  /** Alias de manualCode */
+  customSourceCode: string;
+  activeCodeSource: ActiveCodeSource;
+  isManualCode: boolean;
   blocksData: unknown;
   schematicData: SchematicPayload | null;
 
@@ -57,7 +111,13 @@ export interface IdeWorkspaceContextValue {
   upsertProjectLocal: (project: Project) => void;
   setBoardProfileId: (id: BoardProfileId) => void;
   setLanguage: (lang: CodeLanguage) => void;
+  setCodeLanguage: (lang: IdeCodeLanguageInput) => void;
+  setBlocksCode: (code: string, activateBlocksSource?: boolean) => void;
+  setManualCode: (code: string) => void;
+  setActiveCodeSource: (source: ActiveCodeSource) => void;
   setGeneratedCode: (code: string) => void;
+  setCustomSourceCode: (code: string) => void;
+  syncFromBlocks: () => string;
   setBlocksDataLive: (data: unknown) => void;
   setSchematicDataLive: (data: SchematicPayload | null) => void;
   setValidationReport: (report: IdeValidationReport) => void;
@@ -104,7 +164,10 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const [boardProfileId, setBoardProfileIdState] = useState<BoardProfileId>('esp32_devkit_v1');
   const [language, setLanguageState] = useState<CodeLanguage>('arduino');
-  const [generatedCode, setGeneratedCode] = useState<string>('');
+  const [codeLanguage, setCodeLanguageState] = useState<IdeCodeLanguage>('arduino');
+  const [blocksCode, setBlocksCodeState] = useState<string>('');
+  const [manualCode, setManualCodeState] = useState<string>('');
+  const [activeCodeSource, setActiveCodeSourceState] = useState<ActiveCodeSource>('blocks');
   const [blocksData, setBlocksDataLive] = useState<unknown>(null);
   const [schematicData, setSchematicDataLive] = useState<SchematicPayload | null>(null);
   const [validationReport, setValidationReportState] = useState<IdeValidationReport>(EMPTY_REPORT);
@@ -194,9 +257,25 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       adminDefaultBoardProfile,
     );
     setBoardProfileIdState(meta.boardProfileId);
-    setLanguageState(meta.language);
+    const savedCode = activeProject.codeData || '';
+    const persisted = readPersistedCodeState(activeProject.id);
+    const restoredSource: ActiveCodeSource = persisted?.activeCodeSource ?? 'blocks';
+    const restoredManual = persisted?.manualCode || savedCode;
+    const inspectCode = restoredSource === 'code' && restoredManual ? restoredManual : savedCode;
+
+    const inferredCodeLang: IdeCodeLanguage = /\bvoid\s+app_main\s*\(/.test(inspectCode)
+      ? 'esp_idf'
+      : meta.language === 'micropython' ||
+          inspectCode.includes('from machine import') ||
+          inspectCode.includes('import machine')
+        ? 'micropython'
+        : 'arduino';
+    setLanguageState(inferredCodeLang === 'micropython' ? 'micropython' : 'arduino');
+    setCodeLanguageState(inferredCodeLang);
     setBlocksDataLive(activeProject.blocksData ?? null);
-    setGeneratedCode(activeProject.codeData || '');
+    setBlocksCodeState(savedCode);
+    setManualCodeState(restoredManual);
+    setActiveCodeSourceState(restoredSource);
     setSchematicDataLive(
       activeProject.schematicData && typeof activeProject.schematicData === 'object'
         ? (activeProject.schematicData as SchematicPayload)
@@ -239,7 +318,75 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const setLanguage = useCallback((lang: CodeLanguage) => {
     setLanguageState(lang);
+    setCodeLanguageState(lang === 'micropython' ? 'micropython' : 'arduino');
   }, []);
+
+  const setCodeLanguage = useCallback((lang: IdeCodeLanguageInput) => {
+    const normalized = normalizeIdeCodeLanguage(lang);
+    setCodeLanguageState(normalized);
+    setLanguageState(normalized === 'micropython' ? 'micropython' : 'arduino');
+  }, []);
+
+  const setActiveCodeSource = useCallback(
+    (source: ActiveCodeSource) => {
+      setActiveCodeSourceState(source);
+      writePersistedCodeState(activeProjectId, {
+        activeCodeSource: source,
+        manualCode,
+      });
+    },
+    [activeProjectId, manualCode],
+  );
+
+  const setBlocksCode = useCallback(
+    (code: string, activateBlocksSource = false) => {
+      setBlocksCodeState(code);
+      if (activateBlocksSource) {
+        setActiveCodeSourceState('blocks');
+        writePersistedCodeState(activeProjectId, {
+          activeCodeSource: 'blocks',
+          manualCode,
+        });
+      }
+    },
+    [activeProjectId, manualCode],
+  );
+
+  const setManualCode = useCallback(
+    (code: string) => {
+      setManualCodeState(code);
+      setActiveCodeSourceState('code');
+      writePersistedCodeState(activeProjectId, {
+        activeCodeSource: 'code',
+        manualCode: code,
+      });
+    },
+    [activeProjectId],
+  );
+
+  const setGeneratedCode = useCallback(
+    (code: string) => {
+      setBlocksCode(code, false);
+    },
+    [setBlocksCode],
+  );
+
+  const syncFromBlocks = useCallback((): string => {
+    const source = blocksCode || activeProject?.codeData || '';
+    setManualCodeState(source);
+    setActiveCodeSourceState('blocks');
+    writePersistedCodeState(activeProjectId, {
+      activeCodeSource: 'blocks',
+      manualCode: source,
+    });
+    return source;
+  }, [blocksCode, activeProject?.codeData, activeProjectId]);
+
+  const effectiveCode =
+    activeCodeSource === 'code' && manualCode.trim().length > 0
+      ? manualCode
+      : blocksCode;
+  const isManualCode = activeCodeSource === 'code';
 
   const markPinoutInspected = useCallback(() => {
     setPinoutInspected(true);
@@ -297,7 +444,15 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       boardProfileId,
       boardProfile,
       language,
-      generatedCode,
+      codeLanguage,
+      effectiveCode,
+      generatedCode: effectiveCode,
+      blocksCode,
+      blocksGeneratedCode: blocksCode,
+      manualCode,
+      customSourceCode: manualCode,
+      activeCodeSource,
+      isManualCode,
       blocksData,
       schematicData,
       usedPins: validationReport.usages,
@@ -311,7 +466,13 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       upsertProjectLocal,
       setBoardProfileId,
       setLanguage,
+      setCodeLanguage,
+      setBlocksCode,
+      setManualCode,
+      setActiveCodeSource,
       setGeneratedCode,
+      setCustomSourceCode: setManualCode,
+      syncFromBlocks,
       setBlocksDataLive,
       setSchematicDataLive,
       setValidationReport,
@@ -331,7 +492,12 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       boardProfileId,
       boardProfile,
       language,
-      generatedCode,
+      codeLanguage,
+      effectiveCode,
+      blocksCode,
+      manualCode,
+      activeCodeSource,
+      isManualCode,
       blocksData,
       schematicData,
       validationReport,
@@ -342,6 +508,12 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       upsertProjectLocal,
       setBoardProfileId,
       setLanguage,
+      setCodeLanguage,
+      setBlocksCode,
+      setManualCode,
+      setActiveCodeSource,
+      setGeneratedCode,
+      syncFromBlocks,
       setValidationReport,
       markPinoutInspected,
       syncBlocksToSchematicNow,
