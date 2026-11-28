@@ -650,10 +650,10 @@ export function reconcileBlocksToSchematic(
       continue;
     }
 
-    if (modType === 'oled_ssd1306') {
+    if (modType === 'oled_ssd1306' || modType === 'bme280' || modType === 'lcd_i2c') {
       const sdaPinId = resolveMcuPinId(profile.i2cDefault.sda);
       const sclPinId = resolveMcuPinId(profile.i2cDefault.scl);
-      if (sdaPinId) {
+      if (sdaPinId && modDef.pins.some((p) => p.id === 'sda')) {
         syncedWires.push({
           id: `wire-sync-${compId}-sda`,
           fromCompId: mcuId,
@@ -664,7 +664,7 @@ export function reconcileBlocksToSchematic(
           autoSynced: true,
         });
       }
-      if (sclPinId) {
+      if (sclPinId && modDef.pins.some((p) => p.id === 'scl')) {
         syncedWires.push({
           id: `wire-sync-${compId}-scl`,
           fromCompId: mcuId,
@@ -672,6 +672,66 @@ export function reconcileBlocksToSchematic(
           toCompId: compId,
           toPinId: 'scl',
           color: '#00F5D4',
+          autoSynced: true,
+        });
+      }
+      continue;
+    }
+
+    if (modType === 'a4988') {
+      const stepU = modUsages.find((u) => u.role === 'motor_in1');
+      const dirU = modUsages.find((u) => u.role === 'motor_in2');
+      const stepPinId = stepU ? resolveMcuPinId(stepU.gpio) : null;
+      const dirPinId = dirU ? resolveMcuPinId(dirU.gpio) : null;
+      if (stepPinId) {
+        syncedWires.push({
+          id: `wire-sync-${compId}-step`,
+          fromCompId: mcuId,
+          fromPinId: stepPinId,
+          toCompId: compId,
+          toPinId: 'step',
+          color: '#F59E0B',
+          autoSynced: true,
+        });
+      }
+      if (dirPinId) {
+        syncedWires.push({
+          id: `wire-sync-${compId}-dir`,
+          fromCompId: mcuId,
+          fromPinId: dirPinId,
+          toCompId: compId,
+          toPinId: 'dir',
+          color: '#EF4444',
+          autoSynced: true,
+        });
+      }
+      continue;
+    }
+
+    if (modType === 'dfplayer_mini') {
+      const rxU = modUsages.find((u) => u.label === 'DFPlayer RX');
+      const txU = modUsages.find((u) => u.label === 'DFPlayer TX');
+      const rxPinId = rxU ? resolveMcuPinId(rxU.gpio) : null;
+      const txPinId = txU ? resolveMcuPinId(txU.gpio) : null;
+      if (rxPinId) {
+        syncedWires.push({
+          id: `wire-sync-${compId}-rx`,
+          fromCompId: mcuId,
+          fromPinId: rxPinId,
+          toCompId: compId,
+          toPinId: 'rx',
+          color: '#38BDF8',
+          autoSynced: true,
+        });
+      }
+      if (txPinId) {
+        syncedWires.push({
+          id: `wire-sync-${compId}-tx`,
+          fromCompId: mcuId,
+          fromPinId: txPinId,
+          toCompId: compId,
+          toPinId: 'tx',
+          color: '#EC4899',
           autoSynced: true,
         });
       }

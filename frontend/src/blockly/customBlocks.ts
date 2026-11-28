@@ -75,13 +75,9 @@ function attachDynamicPinExtension(
       for (const input of this.inputList) {
         const idx = input.fieldRow.findIndex((f) => f.name === fieldName);
         if (idx !== -1) {
-          const oldVal = this.getFieldValue(fieldName);
           input.removeField(fieldName);
           const dynField = new DynamicBoardPinDropdown(mode);
           input.insertFieldAt(idx, dynField, fieldName);
-          if (oldVal) {
-            dynField.setValue(oldVal);
-          }
           break;
         }
       }

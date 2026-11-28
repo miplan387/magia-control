@@ -368,11 +368,15 @@ function setupArduinoBlocks(): void {
   };
 
   // ============ NUEVOS BLOQUES: MÓDULOS ARDUINO (C++) ============
-  g.forBlock['magia_oled_init'] = () => {
+  const ensureArduinoOledDecl = () => {
     g.includes.add('#include <Wire.h>');
     g.includes.add('#include <Adafruit_GFX.h>');
     g.includes.add('#include <Adafruit_SSD1306.h>');
     g.globals.add('Adafruit_SSD1306 display(128, 64, &Wire, -1);');
+  };
+
+  g.forBlock['magia_oled_init'] = () => {
+    ensureArduinoOledDecl();
     const sda = g.boardProfile.oledConfig?.sdaGpio || g.boardProfile.i2cDefault.sda;
     const scl = g.boardProfile.oledConfig?.sclGpio || g.boardProfile.i2cDefault.scl;
     const wireInit =
@@ -383,6 +387,7 @@ function setupArduinoBlocks(): void {
   };
 
   g.forBlock['magia_oled_print'] = (block) => {
+    ensureArduinoOledDecl();
     const text = g.valueToCode(block, 'TEXT', ORDER_NONE) || '""';
     const x = g.valueToCode(block, 'X', ORDER_NONE) || '0';
     const y = g.valueToCode(block, 'Y', ORDER_NONE) || '0';
@@ -390,6 +395,7 @@ function setupArduinoBlocks(): void {
   };
 
   g.forBlock['magia_oled_clear'] = () => {
+    ensureArduinoOledDecl();
     return `display.clearDisplay();\n`;
   };
 
@@ -730,7 +736,9 @@ function setupArduinoBlocks(): void {
   g.forBlock['procedures_ifreturn'] = (block) => {
     const cond = g.valueToCode(block, 'CONDITION', ORDER_NONE) || 'false';
     const hasReturnVal = Boolean((block as unknown as { hasReturnValue_?: boolean }).hasReturnValue_);
-    if (hasReturnVal) {
+    const enclosing = block.getRootBlock();
+    const isInDefReturn = enclosing?.type === 'procedures_defreturn';
+    if (hasReturnVal && isInDefReturn) {
       const value = g.valueToCode(block, 'VALUE', ORDER_NONE) || '0';
       return `if (${cond}) {\n  return ${value};\n}\n`;
     }
@@ -868,17 +876,22 @@ function setupMicroPythonBlocks(): void {
   };
 
   // ============ NUEVOS BLOQUES: MÓDULOS ARDUINO (MICROPYTHON) ============
-  g.forBlock['magia_oled_init'] = () => {
+  const ensurePyOledDecl = () => {
     g.imports.add('from machine import Pin, SoftI2C');
     g.imports.add('import ssd1306');
     const sda = g.boardProfile.oledConfig?.sdaGpio || g.boardProfile.i2cDefault.sda;
     const scl = g.boardProfile.oledConfig?.sclGpio || g.boardProfile.i2cDefault.scl;
     g.globals.add(`i2c_oled = SoftI2C(scl=Pin(${pyPinArg(scl)}), sda=Pin(${pyPinArg(sda)}))`);
     g.globals.add('oled = ssd1306.SSD1306_I2C(128, 64, i2c_oled)');
+  };
+
+  g.forBlock['magia_oled_init'] = () => {
+    ensurePyOledDecl();
     return `oled.fill(0)\noled.show()\n`;
   };
 
   g.forBlock['magia_oled_print'] = (block) => {
+    ensurePyOledDecl();
     const text = g.valueToCode(block, 'TEXT', ORDER_NONE) || '""';
     const x = g.valueToCode(block, 'X', ORDER_NONE) || '0';
     const y = g.valueToCode(block, 'Y', ORDER_NONE) || '0';
@@ -886,6 +899,7 @@ function setupMicroPythonBlocks(): void {
   };
 
   g.forBlock['magia_oled_clear'] = () => {
+    ensurePyOledDecl();
     return `oled.fill(0)\n`;
   };
 
