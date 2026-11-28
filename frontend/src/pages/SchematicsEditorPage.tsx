@@ -7,6 +7,7 @@ import {
   CircularProgress,
   Divider,
   FormControl,
+  FormControlLabel,
   IconButton,
   InputAdornment,
   InputLabel,
@@ -14,6 +15,7 @@ import {
   Paper,
   Select,
   Snackbar,
+  Switch,
   Tab,
   Tabs,
   TextField,
@@ -33,6 +35,8 @@ import SyncRoundedIcon from '@mui/icons-material/SyncRounded';
 import ExtensionRoundedIcon from '@mui/icons-material/ExtensionRounded';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import SmartToyRoundedIcon from '@mui/icons-material/SmartToyRounded';
+import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { ModuleDatasheetCardModal } from '../components/ide/ModuleDatasheetCardModal';
@@ -127,6 +131,8 @@ export const SchematicsEditorPage: React.FC = () => {
     activeProjectId,
     activeProject,
     hardwareModules,
+    assistantMode,
+    setAssistantMode,
     boardProfileId,
     boardProfile,
     schematicData,
@@ -530,7 +536,7 @@ export const SchematicsEditorPage: React.FC = () => {
                 >
                   {projects.map((p) => (
                     <MenuItem key={p.id} value={p.id}>
-                      {p.name} ({p.boardType})
+                      {p.name} ({p.id === activeProjectId ? boardProfile.shortName : p.boardType})
                     </MenuItem>
                   ))}
                 </Select>
@@ -563,6 +569,26 @@ export const SchematicsEditorPage: React.FC = () => {
               sx={{ fontWeight: 700 }}
             />
 
+            <Tooltip title="Alternar sugerencias del Modo Asistido (sincronización siempre activa)" arrow>
+              <FormControlLabel
+                sx={{ m: 0 }}
+                control={
+                  <Switch
+                    size="small"
+                    checked={assistantMode}
+                    onChange={(_, checked) => setAssistantMode(checked)}
+                    color="primary"
+                  />
+                }
+                label={
+                  <Typography variant="caption" fontWeight={800} sx={{ display: 'flex', alignItems: 'center', gap: 0.4 }}>
+                    <SmartToyRoundedIcon sx={{ fontSize: 15 }} />
+                    Asistente: {assistantMode ? 'ON' : 'OFF'}
+                  </Typography>
+                }
+              />
+            </Tooltip>
+
             {wireStart && (
               <Chip
                 icon={<CableRoundedIcon />}
@@ -587,13 +613,17 @@ export const SchematicsEditorPage: React.FC = () => {
             </Tooltip>
             <Button
               size="small"
-              variant="outlined"
+              variant="contained"
+              color="primary"
               startIcon={<ExtensionRoundedIcon />}
-              onClick={() =>
-                navigate(activeProject ? `/blocks?projectId=${activeProject.id}` : '/blocks')
-              }
+              endIcon={<ArrowForwardRoundedIcon />}
+              onClick={() => {
+                pushLiveSchematic(components, wires);
+                navigate(activeProject ? `/blocks?projectId=${activeProject.id}` : '/blocks');
+              }}
+              sx={{ fontWeight: 800 }}
             >
-              Bloques
+              Continuar a Programar Bloques
             </Button>
             <Button
               size="small"

@@ -79,6 +79,8 @@ import {
   attachMetaToBlocksData,
   buildSchematicSummary,
   extractSchematicConnections,
+  findUnmappedSchematicModules,
+  generateStarterBlocksFromSchematic,
   stripMetaFromBlocksData,
 } from '../lib/projectSync';
 import '../blockly/blockly.css';
@@ -103,6 +105,8 @@ export const BlocksEditorPage: React.FC = () => {
     activeProjectId,
     activeProject,
     hardwareModules,
+    assistantMode,
+    setAssistantMode,
     boardProfileId,
     boardProfile,
     language,
@@ -147,8 +151,9 @@ export const BlocksEditorPage: React.FC = () => {
     message: '',
   });
 
-  // Mostrar tutorial visual rápido automáticamente solo en la primera visita
+  // Mostrar tutorial visual rápido automáticamente solo en primera visita y con Asistente ON
   useEffect(() => {
+    if (!assistantMode) return;
     try {
       const dismissed = localStorage.getItem(BLOCKS_TUTORIAL_STORAGE_KEY);
       if (dismissed !== 'true') {
@@ -157,7 +162,7 @@ export const BlocksEditorPage: React.FC = () => {
     } catch {
       // ignore storage issues
     }
-  }, []);
+  }, [assistantMode]);
 
   // Sincronizar query param ?projectId= con el contexto compartido del IDE
   useEffect(() => {
@@ -201,6 +206,14 @@ export const BlocksEditorPage: React.FC = () => {
   const detectedPins = useMemo(
     () => extractSchematicConnections(schematicData || activeProject?.schematicData),
     [schematicData, activeProject?.schematicData],
+  );
+  const unmappedSchematicConns = useMemo(
+    () =>
+      findUnmappedSchematicModules(
+        schematicData || activeProject?.schematicData,
+        validationReport.activeModuleTypes,
+      ),
+    [schematicData, activeProject?.schematicData, validationReport.activeModuleTypes],
   );
 
   const activeProfileRef = useRef<BoardProfileId>(boardProfileId);
@@ -414,6 +427,7 @@ export const BlocksEditorPage: React.FC = () => {
     }
 
     refreshWorkspacePinDropdowns(ws);
+    setBlocksDataLive(Blockly.serialization.workspaces.save(ws));
     recomputeCode();
     runValidationNow();
     setHasUnsavedChanges(false);
@@ -611,6 +625,26 @@ export const BlocksEditorPage: React.FC = () => {
     }
   };
 
+  const handleGenerateBlocksFromSchematic = () => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    const starterState = generateStarterBlocksFromSchematic(
+      schematicData || activeProject?.schematicData,
+      boardProfile,
+    );
+    ws.clear();
+    Blockly.serialization.workspaces.load(starterState, ws);
+    refreshWorkspacePinDropdowns(ws);
+    setBlocksDataLive(Blockly.serialization.workspaces.save(ws));
+    recomputeCode();
+    runValidationNow();
+    setHasUnsavedChanges(true);
+    setSnackbar({
+      open: true,
+      message: `Bloques base generados automáticamente desde tu Esquemático (${boardProfile.shortName}).`,
+    });
+  };
+
   const handleApplyTemplate = (state: Record<string, unknown>, label: string) => {
     const ws = workspaceRef.current;
     if (!ws) return;
@@ -760,7 +794,7 @@ export const BlocksEditorPage: React.FC = () => {
           />
         )}
 
-        {/* Diagrama Gráfico Interactivo de Flujo de Trabajo (5 Etapas) */}
+        {/* Diagrama Gráfico Interactivo de Flujo de Trabajo (5 Etapas) + Interruptor Asistente ON/OFF */}
         <WorkflowStepperBar
           boardShortName={boardProfile.shortName}
           pinoutInspected={pinoutInspected}
@@ -770,8 +804,36 @@ export const BlocksEditorPage: React.FC = () => {
           errorCount={validationReport.errorCount}
           warningCount={validationReport.warningCount}
           schematicSynced={schematicSynced}
+          assistantMode={assistantMode}
+          onToggleAssistantMode={setAssistantMode}
           onStepClick={handleWorkflowStepClick}
         />
+
+        {/* Sugerencia proactiva del Asistente: Esquemático -> Bloques */}
+        {assistantMode && unmappedSchematicConns.length > 0 && (
+          <Alert
+            severity="info"
+            icon={<AutoFixHighRoundedIcon />}
+            sx={{
+              borderRadius: 2.5,
+              border: '1px solid rgba(0, 245, 212, 0.45)',
+              alignItems: 'center',
+            }}
+            action={
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                onClick={handleGenerateBlocksFromSchematic}
+                sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}
+              >
+                ✨ Generar Bloques Base desde mi Esquemático
+              </Button>
+            }
+          >
+            Tu Esquemático tiene conexiones ({unmappedSchematicConns.map((c) => `${c.mcuPinLabel}→${c.targetLabel}`).join(', ')}) que aún no están en tus bloques.
+          </Alert>
+        )}
 
         {/* Barra de control superior del Editor */}
         <Paper

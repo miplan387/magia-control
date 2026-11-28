@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Chip, Paper, Tooltip, Typography } from '@mui/material';
+import { Box, Chip, FormControlLabel, Paper, Switch, Tooltip, Typography } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import MemoryRoundedIcon from '@mui/icons-material/MemoryRounded';
 import ExtensionRoundedIcon from '@mui/icons-material/ExtensionRounded';
@@ -8,6 +8,7 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import UsbRoundedIcon from '@mui/icons-material/UsbRounded';
+import SmartToyRoundedIcon from '@mui/icons-material/SmartToyRounded';
 
 export type WorkflowStepId = 'board' | 'logic' | 'erc' | 'simulate' | 'hardware';
 
@@ -20,6 +21,8 @@ interface WorkflowStepperBarProps {
   errorCount: number;
   warningCount: number;
   schematicSynced: boolean;
+  assistantMode?: boolean;
+  onToggleAssistantMode?: (enabled: boolean) => void;
   onStepClick: (step: WorkflowStepId) => void;
 }
 
@@ -32,6 +35,8 @@ export const WorkflowStepperBar: React.FC<WorkflowStepperBarProps> = ({
   errorCount,
   warningCount,
   schematicSynced,
+  assistantMode = true,
+  onToggleAssistantMode,
   onStepClick,
 }) => {
   const theme = useTheme();
@@ -166,6 +171,70 @@ export const WorkflowStepperBar: React.FC<WorkflowStepperBarProps> = ({
     }
   };
 
+  // En Modo Pro (Asistente OFF), barra ultracompacta sin guía intrusiva manteniendo estado ERC y sincronización
+  if (!assistantMode) {
+    return (
+      <Paper
+        variant="outlined"
+        sx={{
+          px: 1.75,
+          py: 0.75,
+          borderRadius: 2.5,
+          borderColor:
+            errorCount > 0
+              ? 'rgba(239, 68, 68, 0.55)'
+              : isDark
+                ? 'rgba(0, 245, 212, 0.22)'
+                : 'divider',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 1,
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          <Chip size="small" label={`Modo Pro · ${boardShortName}`} color="primary" variant="outlined" sx={{ fontWeight: 700 }} />
+          <Chip
+            size="small"
+            label={
+              errorCount > 0
+                ? `${errorCount} error(es) ERC`
+                : warningCount > 0
+                  ? `${warningCount} alerta(s) ERC`
+                  : 'ERC OK · Sincronización Permanente'
+            }
+            color={errorCount > 0 ? 'error' : warningCount > 0 ? 'warning' : 'success'}
+            variant="outlined"
+            onClick={() => onStepClick('erc')}
+            sx={{ fontWeight: 700, cursor: 'pointer' }}
+          />
+        </Box>
+        {onToggleAssistantMode && (
+          <Tooltip title="Activa el Modo Asistido para ver guía visual paso a paso y sugerencias Esquemático ↔ Bloques" arrow>
+            <FormControlLabel
+              sx={{ m: 0 }}
+              control={
+                <Switch
+                  size="small"
+                  checked={false}
+                  onChange={(_, checked) => onToggleAssistantMode(checked)}
+                  color="primary"
+                />
+              }
+              label={
+                <Typography variant="caption" fontWeight={800} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <SmartToyRoundedIcon sx={{ fontSize: 15 }} />
+                  Asistente: OFF
+                </Typography>
+              }
+            />
+          </Tooltip>
+        )}
+      </Paper>
+    );
+  }
+
   return (
     <Paper
       variant="outlined"
@@ -190,7 +259,7 @@ export const WorkflowStepperBar: React.FC<WorkflowStepperBarProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          minWidth: 780,
+          minWidth: 880,
           gap: 0.5,
         }}
       >
@@ -320,6 +389,43 @@ export const WorkflowStepperBar: React.FC<WorkflowStepperBarProps> = ({
             </React.Fragment>
           );
         })}
+
+        {onToggleAssistantMode && (
+          <Tooltip title="Desactiva el Modo Asistido para pasar a Modo Pro limpio (la sincronización permanece siempre activa)" arrow>
+            <Box
+              sx={{
+                ml: 1,
+                pl: 1,
+                borderLeft: '1px solid',
+                borderColor: 'divider',
+                flexShrink: 0,
+              }}
+            >
+              <FormControlLabel
+                sx={{ m: 0 }}
+                control={
+                  <Switch
+                    size="small"
+                    checked={assistantMode}
+                    onChange={(_, checked) => onToggleAssistantMode(checked)}
+                    color="primary"
+                  />
+                }
+                label={
+                  <Typography
+                    variant="caption"
+                    fontWeight={800}
+                    color="primary"
+                    sx={{ display: 'flex', alignItems: 'center', gap: 0.4, whiteSpace: 'nowrap' }}
+                  >
+                    <SmartToyRoundedIcon sx={{ fontSize: 15 }} />
+                    Asistente: ON
+                  </Typography>
+                }
+              />
+            </Box>
+          </Tooltip>
+        )}
       </Box>
     </Paper>
   );

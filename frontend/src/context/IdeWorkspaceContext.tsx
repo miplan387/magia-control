@@ -24,6 +24,8 @@ import {
 import type { SchematicPayload } from '../lib/projectSync';
 import { useAuth } from './AuthContext';
 
+export const IDE_ASSISTANT_MODE_STORAGE_KEY = 'magia_ide_assistant_mode';
+
 export interface IdeWorkspaceContextValue {
   projects: Project[];
   loadingProjects: boolean;
@@ -32,6 +34,9 @@ export interface IdeWorkspaceContextValue {
   activeProject: Project | null;
   adminDefaultBoardProfile: BoardProfileId;
   hardwareModules: HardwareModuleSpec[];
+
+  assistantMode: boolean;
+  setAssistantMode: (enabled: boolean) => void;
 
   boardProfileId: BoardProfileId;
   boardProfile: BoardProfile;
@@ -57,7 +62,11 @@ export interface IdeWorkspaceContextValue {
   setSchematicDataLive: (data: SchematicPayload | null) => void;
   setValidationReport: (report: IdeValidationReport) => void;
   markPinoutInspected: () => void;
-  syncBlocksToSchematicNow: () => SchematicPayload;
+  syncBlocksToSchematicNow: (
+    overrideUsages?: PinUsage[],
+    overrideModules?: string[],
+    overrideProfile?: BoardProfile,
+  ) => SchematicPayload;
 }
 
 const EMPTY_REPORT: IdeValidationReport = {
@@ -83,14 +92,33 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
     useState<BoardProfileId>('esp32_devkit_v1');
   const [hardwareModules, setHardwareModules] = useState<HardwareModuleSpec[]>(HARDWARE_MODULES);
 
+  const [assistantMode, setAssistantModeState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(IDE_ASSISTANT_MODE_STORAGE_KEY);
+      if (saved === 'false') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+
   const [boardProfileId, setBoardProfileIdState] = useState<BoardProfileId>('esp32_devkit_v1');
   const [language, setLanguageState] = useState<CodeLanguage>('arduino');
   const [generatedCode, setGeneratedCode] = useState<string>('');
   const [blocksData, setBlocksDataLive] = useState<unknown>(null);
   const [schematicData, setSchematicDataLive] = useState<SchematicPayload | null>(null);
-  const [validationReport, setValidationReport] = useState<IdeValidationReport>(EMPTY_REPORT);
+  const [validationReport, setValidationReportState] = useState<IdeValidationReport>(EMPTY_REPORT);
   const [pinoutInspected, setPinoutInspected] = useState<boolean>(false);
   const [schematicSynced, setSchematicSynced] = useState<boolean>(false);
+
+  const setAssistantMode = useCallback((enabled: boolean) => {
+    setAssistantModeState(enabled);
+    try {
+      localStorage.setItem(IDE_ASSISTANT_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Cargar configuración pública ide.defaultBoardProfile e ide.customHardwareModules
   useEffect(() => {
@@ -156,7 +184,7 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [projects, activeProjectId],
   );
 
-  // Al cambiar el proyecto activo, sincronizar boardProfileId, language y schematicData desde el proyecto
+  // Al cambiar el proyecto activo, sincronizar boardProfileId, language, blocksData, codeData y schematicData
   useEffect(() => {
     if (!activeProject) return;
     const meta = readProjectIdeMeta(
@@ -168,6 +196,7 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setBoardProfileIdState(meta.boardProfileId);
     setLanguageState(meta.language);
     setBlocksDataLive(activeProject.blocksData ?? null);
+    setGeneratedCode(activeProject.codeData || '');
     setSchematicDataLive(
       activeProject.schematicData && typeof activeProject.schematicData === 'object'
         ? (activeProject.schematicData as SchematicPayload)
@@ -193,9 +222,20 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
     });
   }, []);
 
+  // Sincronización permanente al cambiar de placa (actualiza boardProfileId y esquemático en memoria)
   const setBoardProfileId = useCallback((id: BoardProfileId) => {
     setBoardProfileIdState(id);
-  }, []);
+    const nextProfile = getBoardProfile(id);
+    setSchematicDataLive((prev) => {
+      if (!prev) return prev;
+      return reconcileBlocksToSchematic(
+        validationReport.usages,
+        validationReport.activeModuleTypes,
+        nextProfile,
+        prev,
+      );
+    });
+  }, [validationReport.usages, validationReport.activeModuleTypes]);
 
   const setLanguage = useCallback((lang: CodeLanguage) => {
     setLanguageState(lang);
@@ -205,17 +245,43 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setPinoutInspected(true);
   }, []);
 
-  const syncBlocksToSchematicNow = useCallback((): SchematicPayload => {
-    const next = reconcileBlocksToSchematic(
-      validationReport.usages,
-      validationReport.activeModuleTypes,
-      boardProfile,
-      schematicData,
-    );
-    setSchematicDataLive(next);
-    setSchematicSynced(true);
-    return next;
-  }, [validationReport.usages, validationReport.activeModuleTypes, boardProfile, schematicData]);
+  // Sincronización permanente de reporte ERC + actualización silenciosa del esquemático en memoria
+  const setValidationReport = useCallback(
+    (report: IdeValidationReport) => {
+      setValidationReportState(report);
+      if (report.blockCount > 0) {
+        setSchematicDataLive((prev) =>
+          reconcileBlocksToSchematic(
+            report.usages,
+            report.activeModuleTypes,
+            boardProfile,
+            prev,
+          ),
+        );
+        setSchematicSynced(true);
+      }
+    },
+    [boardProfile],
+  );
+
+  const syncBlocksToSchematicNow = useCallback(
+    (
+      overrideUsages?: PinUsage[],
+      overrideModules?: string[],
+      overrideProfile?: BoardProfile,
+    ): SchematicPayload => {
+      const next = reconcileBlocksToSchematic(
+        overrideUsages ?? validationReport.usages,
+        overrideModules ?? validationReport.activeModuleTypes,
+        overrideProfile ?? boardProfile,
+        schematicData,
+      );
+      setSchematicDataLive(next);
+      setSchematicSynced(true);
+      return next;
+    },
+    [validationReport.usages, validationReport.activeModuleTypes, boardProfile, schematicData],
+  );
 
   const value = useMemo<IdeWorkspaceContextValue>(
     () => ({
@@ -226,6 +292,8 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       activeProject,
       adminDefaultBoardProfile,
       hardwareModules,
+      assistantMode,
+      setAssistantMode,
       boardProfileId,
       boardProfile,
       language,
@@ -258,6 +326,8 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       activeProject,
       adminDefaultBoardProfile,
       hardwareModules,
+      assistantMode,
+      setAssistantMode,
       boardProfileId,
       boardProfile,
       language,
@@ -272,6 +342,7 @@ export const IdeWorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ 
       upsertProjectLocal,
       setBoardProfileId,
       setLanguage,
+      setValidationReport,
       markPinoutInspected,
       syncBlocksToSchematicNow,
     ],

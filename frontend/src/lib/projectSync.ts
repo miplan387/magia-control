@@ -766,3 +766,283 @@ export function reconcileBlocksToSchematic(
     },
   };
 }
+
+/**
+ * Detecta componentes cableados en el esquemático que aún no tienen bloques activos en el Editor de Bloques.
+ */
+export function findUnmappedSchematicModules(
+  schematicData: unknown,
+  activeBlockModuleTypes: string[],
+): DetectedPinConnection[] {
+  const conns = extractSchematicConnections(schematicData);
+  if (conns.length === 0) return [];
+  const activeSet = new Set(activeBlockModuleTypes);
+  const seenTypes = new Set<string>();
+  const unmapped: DetectedPinConnection[] = [];
+  for (const conn of conns) {
+    if (activeSet.has(conn.targetType)) continue;
+    if (seenTypes.has(conn.targetType)) continue;
+    seenTypes.add(conn.targetType);
+    unmapped.push(conn);
+  }
+  return unmapped;
+}
+
+/**
+ * Genera un workspace Blockly inicial (Setup + Loop + Serial + bloques preconfigurados)
+ * usando los pines EXACTOS cableados en el Esquemático del proyecto.
+ */
+export function generateStarterBlocksFromSchematic(
+  schematicData: unknown,
+  profile: BoardProfile,
+): Record<string, unknown> {
+  const conns = extractSchematicConnections(schematicData);
+  const data = (schematicData && typeof schematicData === 'object'
+    ? (schematicData as SchematicPayload)
+    : {}) as SchematicPayload;
+  const comps = Array.isArray(data.components) ? data.components : [];
+
+  const pinOf = (type: string, pinIdHint?: string): string | null => {
+    const match = conns.find(
+      (c) =>
+        c.targetType === type &&
+        (!pinIdHint || c.targetPinId.toLowerCase() === pinIdHint.toLowerCase()) &&
+        (c.gpioRaw || c.gpioNumber !== null),
+    );
+    if (!match) return null;
+    return match.gpioRaw || (match.gpioNumber !== null ? String(match.gpioNumber) : null);
+  };
+
+  const hasOled =
+    Boolean(profile.hasIntegratedOled) ||
+    comps.some((c) => c.type === 'oled_ssd1306' || c.type === 'oled_sh1106');
+
+  // Construir cadena SETUP
+  const setupChain: Record<string, unknown>[] = [
+    {
+      type: 'magia_serial_begin',
+      fields: { BAUD: '115200' },
+    },
+    {
+      type: 'magia_serial_print',
+      fields: { NEWLINE: 'LN' },
+      inputs: {
+        TEXT: {
+          shadow: {
+            type: 'text',
+            fields: { TEXT: `MagIA-Control (${profile.shortName}) listo!` },
+          },
+        },
+      },
+    },
+  ];
+  if (hasOled) {
+    setupChain.push({ type: 'magia_oled_init' });
+  }
+
+  // Construir cadena LOOP a partir de los módulos reales del esquemático
+  const loopChain: Record<string, unknown>[] = [];
+
+  const ledPin = pinOf('led');
+  const btnPin = pinOf('button');
+  const trigPin = pinOf('ultrasonic', 'trig');
+  const echoPin = pinOf('ultrasonic', 'echo');
+  const servoPin = pinOf('servo');
+  const dhtPin = pinOf('dht') || pinOf('dht11');
+  const pirPin = pinOf('pir');
+  const relayPin = pinOf('relay') || pinOf('relay_4ch');
+  const buzzerPin = pinOf('buzzer');
+  const ldrPin = pinOf('ldr');
+  const potPin = pinOf('potentiometer');
+  const in1Pin = pinOf('l298n', 'in1');
+  const in2Pin = pinOf('l298n', 'in2');
+  const stepPin = pinOf('a4988', 'step') || pinOf('drv8825', 'step');
+  const dirPin = pinOf('a4988', 'dir') || pinOf('drv8825', 'dir');
+
+  if (hasOled) {
+    loopChain.push({ type: 'magia_oled_clear' });
+    loopChain.push({
+      type: 'magia_oled_print',
+      inputs: {
+        TEXT: {
+          block: dhtPin
+            ? { type: 'magia_dht_read', fields: { MODEL: 'DHT22', PIN: dhtPin, METRIC: 'TEMP' } }
+            : { type: 'text', fields: { TEXT: `${profile.shortName} OK` } },
+        },
+        X: { shadow: { type: 'math_number', fields: { NUM: 0 } } },
+        Y: { shadow: { type: 'math_number', fields: { NUM: 16 } } },
+      },
+    });
+  } else if (dhtPin) {
+    loopChain.push({
+      type: 'magia_serial_print',
+      fields: { NEWLINE: 'LN' },
+      inputs: {
+        TEXT: { block: { type: 'magia_dht_read', fields: { MODEL: 'DHT22', PIN: dhtPin, METRIC: 'TEMP' } } },
+      },
+    });
+  }
+
+  if (btnPin && ledPin) {
+    loopChain.push({
+      type: 'controls_if',
+      extraState: { hasElse: true },
+      inputs: {
+        IF0: { block: { type: 'magia_button_read', fields: { PIN: btnPin } } },
+        DO0: { block: { type: 'magia_digital_write', fields: { PIN: ledPin, STATE: 'HIGH' } } },
+        ELSE: { block: { type: 'magia_digital_write', fields: { PIN: ledPin, STATE: 'LOW' } } },
+      },
+    });
+  } else if (trigPin && echoPin) {
+    loopChain.push({
+      type: 'controls_if',
+      extraState: { hasElse: true },
+      inputs: {
+        IF0: {
+          block: {
+            type: 'logic_compare',
+            fields: { OP: 'LT' },
+            inputs: {
+              A: { block: { type: 'magia_ultrasonic_read', fields: { TRIG: trigPin, ECHO: echoPin } } },
+              B: { block: { type: 'math_number', fields: { NUM: 20 } } },
+            },
+          },
+        },
+        DO0: {
+          block: buzzerPin
+            ? {
+                type: 'magia_buzzer_tone',
+                fields: { PIN: buzzerPin },
+                inputs: {
+                  FREQ: { shadow: { type: 'math_number', fields: { NUM: 1200 } } },
+                  DURATION: { shadow: { type: 'math_number', fields: { NUM: 250 } } },
+                },
+              }
+            : ledPin
+              ? { type: 'magia_digital_write', fields: { PIN: ledPin, STATE: 'HIGH' } }
+              : { type: 'magia_led_builtin', fields: { STATE: 'HIGH' } },
+        },
+        ELSE: {
+          block: ledPin
+            ? { type: 'magia_digital_write', fields: { PIN: ledPin, STATE: 'LOW' } }
+            : { type: 'magia_led_builtin', fields: { STATE: 'LOW' } },
+        },
+      },
+    });
+  } else if (pirPin && relayPin) {
+    loopChain.push({
+      type: 'controls_if',
+      extraState: { hasElse: true },
+      inputs: {
+        IF0: {
+          block: {
+            type: 'logic_compare',
+            fields: { OP: 'EQ' },
+            inputs: {
+              A: { block: { type: 'magia_pir_read', fields: { PIN: pirPin } } },
+              B: { block: { type: 'math_number', fields: { NUM: 1 } } },
+            },
+          },
+        },
+        DO0: { block: { type: 'magia_relay_write', fields: { PIN: relayPin, STATE: 'HIGH' } } },
+        ELSE: { block: { type: 'magia_relay_write', fields: { PIN: relayPin, STATE: 'LOW' } } },
+      },
+    });
+  } else if (ledPin) {
+    loopChain.push(
+      { type: 'magia_digital_write', fields: { PIN: ledPin, STATE: 'HIGH' } },
+      { type: 'magia_delay_ms', inputs: { MS: { shadow: { type: 'math_number', fields: { NUM: 500 } } } } },
+      { type: 'magia_digital_write', fields: { PIN: ledPin, STATE: 'LOW' } },
+    );
+  }
+
+  if (servoPin) {
+    loopChain.push({
+      type: 'magia_servo_write',
+      fields: { PIN: servoPin },
+      inputs: { ANGLE: { shadow: { type: 'math_number', fields: { NUM: 90 } } } },
+    });
+  }
+  if (in1Pin && in2Pin) {
+    loopChain.push({
+      type: 'magia_l298n_motor',
+      fields: { IN1: in1Pin, IN2: in2Pin, ACTION: 'FORWARD' },
+    });
+  }
+  if (stepPin && dirPin) {
+    loopChain.push({
+      type: 'magia_stepper_move',
+      fields: { STEP: stepPin, DIR: dirPin, DIRECTION: 'HIGH' },
+      inputs: { STEPS: { shadow: { type: 'math_number', fields: { NUM: 200 } } } },
+    });
+  }
+  if (ldrPin) {
+    loopChain.push({
+      type: 'magia_serial_print',
+      fields: { NEWLINE: 'LN' },
+      inputs: { TEXT: { block: { type: 'magia_ldr_read', fields: { PIN: ldrPin } } } },
+    });
+  }
+  if (potPin) {
+    loopChain.push({
+      type: 'magia_serial_print',
+      fields: { NEWLINE: 'LN' },
+      inputs: { TEXT: { block: { type: 'magia_pot_read', fields: { PIN: potPin } } } },
+    });
+  }
+  if (relayPin && !pirPin) {
+    loopChain.push({ type: 'magia_relay_write', fields: { PIN: relayPin, STATE: 'HIGH' } });
+  }
+  if (buzzerPin && !(trigPin && echoPin)) {
+    loopChain.push({
+      type: 'magia_buzzer_tone',
+      fields: { PIN: buzzerPin },
+      inputs: {
+        FREQ: { shadow: { type: 'math_number', fields: { NUM: 1000 } } },
+        DURATION: { shadow: { type: 'math_number', fields: { NUM: 200 } } },
+      },
+    });
+  }
+
+  if (loopChain.length === 0) {
+    loopChain.push(
+      { type: 'magia_led_builtin', fields: { STATE: 'HIGH' } },
+      { type: 'magia_delay_ms', inputs: { MS: { shadow: { type: 'math_number', fields: { NUM: 500 } } } } },
+      { type: 'magia_led_builtin', fields: { STATE: 'LOW' } },
+    );
+  }
+
+  loopChain.push({
+    type: 'magia_delay_ms',
+    inputs: { MS: { shadow: { type: 'math_number', fields: { NUM: 500 } } } },
+  });
+
+  const linkChain = (items: Record<string, unknown>[]): Record<string, unknown> | undefined => {
+    if (items.length === 0) return undefined;
+    const head = { ...items[0] };
+    let cursor = head;
+    for (let i = 1; i < items.length; i++) {
+      const nextNode = { ...items[i] };
+      cursor.next = { block: nextNode };
+      cursor = nextNode;
+    }
+    return head;
+  };
+
+  return {
+    blocks: {
+      languageVersion: 0,
+      blocks: [
+        {
+          type: 'magia_setup_loop',
+          x: 40,
+          y: 40,
+          inputs: {
+            SETUP: { block: linkChain(setupChain) },
+            LOOP: { block: linkChain(loopChain) },
+          },
+        },
+      ],
+    },
+  };
+}

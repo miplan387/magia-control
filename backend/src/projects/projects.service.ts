@@ -22,6 +22,68 @@ const BOARD_FQBN: Record<BoardType, string> = {
   STM32: 'STMicroelectronics:stm32:GenF1',
 };
 
+interface ResolvedBoardTarget {
+  fqbn: string;
+  family: 'ESP8266' | 'ESP32' | 'Arduino' | 'STM32';
+  label: string;
+}
+
+function resolveBoardTarget(
+  boardType: BoardType,
+  code: string,
+  boardProfileHint?: string,
+): ResolvedBoardTarget {
+  const tagMatch = code.match(/@magia-board:\s*([a-z0-9_]+)/i);
+  const profileId = (boardProfileHint || tagMatch?.[1] || '').toLowerCase();
+
+  if (profileId === 'esp8266_nodemcu') {
+    return { fqbn: 'esp8266:esp8266:nodemcuv2', family: 'ESP8266', label: 'ESP8266 NodeMCU v3' };
+  }
+  if (profileId === 'esp8266_oled_096') {
+    return { fqbn: 'esp8266:esp8266:nodemcuv2', family: 'ESP8266', label: 'ESP8266 0.96" OLED (HW-364A)' };
+  }
+  if (profileId === 'esp8266_wemos_d1') {
+    return { fqbn: 'esp8266:esp8266:d1_mini', family: 'ESP8266', label: 'Wemos D1 Mini (ESP8266)' };
+  }
+  if (profileId === 'esp32_s3') {
+    return { fqbn: 'esp32:esp32:esp32s3', family: 'ESP32', label: 'ESP32-S3 DevKitC-1' };
+  }
+  if (profileId === 'esp32_c3') {
+    return { fqbn: 'esp32:esp32:esp32c3', family: 'ESP32', label: 'ESP32-C3 SuperMini' };
+  }
+  if (profileId === 'esp32_devkit_v1') {
+    return { fqbn: 'esp32:esp32:esp32', family: 'ESP32', label: 'ESP32 DevKit V1' };
+  }
+  if (profileId === 'arduino_uno') {
+    return { fqbn: 'arduino:avr:uno', family: 'Arduino', label: 'Arduino UNO R3' };
+  }
+  if (profileId === 'stm32_bluepill') {
+    return { fqbn: 'STMicroelectronics:stm32:GenF1', family: 'STM32', label: 'STM32F103C8T6 BluePill' };
+  }
+
+  // Detección heurística segura en encabezados / includes del código fuente
+  if (/wemos\s+d1/i.test(code)) {
+    return { fqbn: 'esp8266:esp8266:d1_mini', family: 'ESP8266', label: 'Wemos D1 Mini (ESP8266)' };
+  }
+  if (/esp8266|nodemcu|hw-364a|#include\s*<ESP8266/i.test(code)) {
+    return { fqbn: 'esp8266:esp8266:nodemcuv2', family: 'ESP8266', label: 'ESP8266 NodeMCU v3' };
+  }
+  if (/esp32-s3/i.test(code)) {
+    return { fqbn: 'esp32:esp32:esp32s3', family: 'ESP32', label: 'ESP32-S3 DevKitC-1' };
+  }
+  if (/esp32-c3/i.test(code)) {
+    return { fqbn: 'esp32:esp32:esp32c3', family: 'ESP32', label: 'ESP32-C3 SuperMini' };
+  }
+
+  if (boardType === BoardType.Arduino) {
+    return { fqbn: BOARD_FQBN.Arduino, family: 'Arduino', label: 'Arduino UNO R3' };
+  }
+  if (boardType === BoardType.STM32) {
+    return { fqbn: BOARD_FQBN.STM32, family: 'STM32', label: 'STM32F103C8T6 BluePill' };
+  }
+  return { fqbn: BOARD_FQBN.ESP32, family: 'ESP32', label: 'ESP32 DevKit V1' };
+}
+
 @Injectable()
 export class ProjectsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -118,8 +180,10 @@ export class ProjectsService {
    */
   async compileCode(dto: CompileProjectDto) {
     const boardType = dto.boardType || BoardType.ESP32;
-    const fqbn = BOARD_FQBN[boardType] || BOARD_FQBN.ESP32;
     const code = dto.code;
+    const boardProfileHint = (dto as CompileProjectDto & { boardProfileId?: string }).boardProfileId;
+    const target = resolveBoardTarget(boardType, code, boardProfileHint);
+    const fqbn = target.fqbn;
     const inferredLang =
       dto.language ||
       (code.includes('from machine import') || code.includes('import machine') || code.includes('def ')
@@ -150,7 +214,8 @@ export class ProjectsService {
         logs:
           errors.length === 0
             ? [
-                '[MicroPython] Sintaxis validada. Listo para ejecutar directo por REPL Web Serial (0% costo de servidor).',
+                `[MicroPython] Sintaxis validada para ${target.label} (${fqbn}).`,
+                '[Opción 1 · Carga Instantánea Web Serial] Conecta tu placa con firmware MicroPython por USB y pulsa "Ejecutar MicroPython REPL" (0% compilación local).',
               ]
             : errors,
       };
@@ -180,9 +245,15 @@ export class ProjectsService {
       errors.push(`Paréntesis desbalanceados (( vs )): diferencia de ${parenBalance}.`);
     }
 
-    if (boardType === BoardType.ESP32 && /pinMode\s*\(\s*(34|35|36|39)\s*,\s*OUTPUT/i.test(code)) {
+    if (target.family === 'ESP32' && /pinMode\s*\(\s*(34|35|36|39)\s*,\s*OUTPUT/i.test(code)) {
       warnings.push(
         'Advertencia ESP32: los pines GPIO 34, 35, 36 y 39 son solo de entrada (INPUT-ONLY) y no soportan OUTPUT.',
+      );
+    }
+
+    if (target.family === 'ESP8266' && /pinMode\s*\(\s*A0\s*,\s*OUTPUT/i.test(code)) {
+      warnings.push(
+        'Advertencia ESP8266: el pin A0 es solo entrada analógica (ADC0, 0–3.3V) y no soporta OUTPUT.',
       );
     }
 
@@ -251,8 +322,9 @@ export class ProjectsService {
             `arduino-cli no detectado en este servidor. Código validado estáticamente; puedes compilar localmente con: arduino-cli compile --fqbn ${fqbn}`,
           ],
           logs: [
-            `[MagIA-Control Verifier] Sintaxis C++ validada correctamente para ${boardType} (${fqbn}).`,
-            `[Sugerencia Bajo Costo] Para flasheo instantáneo sin compilador en servidor, cambia el Editor de Bloques a MicroPython y usa el botón "Ejecutar MicroPython REPL".`,
+            `[MagIA-Control Verifier] Sintaxis C++ validada correctamente para ${target.label} (${fqbn}).`,
+            `[Opción 1 · MicroPython REPL Web Serial] Si tu placa tiene firmware MicroPython, cambia el Editor de Bloques a MicroPython y pulsa "Ejecutar MicroPython REPL" para carga instantánea por USB.`,
+            `[Opción 2 · Arduino C++] Descarga el archivo .ino ("Exportar Firmware") o compila con: arduino-cli compile --fqbn ${fqbn}`,
           ],
         };
       }
