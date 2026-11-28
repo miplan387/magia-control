@@ -387,9 +387,15 @@ test('AcademyService (Fases 1-4): Ficha StudentProfile, bloqueo secuencial (<70%
 
   const academy = new AcademyService(prisma);
 
-  // Verificar que el curso principal ahora tiene 12 lecciones progresivas
+  // Verificar que el curso principal ahora tiene 16 lecciones progresivas (incluyendo Tutorial + 4 Prácticas Guiadas de Bloques)
   const ebCourse = await academy.getCourseById('electronica-basica');
-  assert.equal(ebCourse.lessons.length, 12, 'Electrónica Básica debe tener 12 lecciones');
+  assert.equal(ebCourse.lessons.length, 16, 'Electrónica Básica debe tener 16 lecciones');
+  assert.ok(ebCourse.lessons.some((l) => l.id === 'eb-blocks-1' && l.labTool?.blockMission));
+  assert.ok(ebCourse.lessons.some((l) => l.id === 'eb-blocks-4' && l.labTool?.blockMission));
+  const rmCourse = await academy.getCourseById('robotica-microcontroladores');
+  assert.ok(rmCourse.lessons.some((l) => l.id === 'rm-3' && l.labTool?.promptBuilder));
+  const iotCourse = await academy.getCourseById('iot-automatizacion-electromedicina');
+  assert.ok(iotCourse.lessons.some((l) => l.id === 'iot-2' && l.labTool?.promptBuilder));
 
   // (a) Crear aula y ficha StudentProfile vinculada al aula
   const cls = await academy.createClassroom('teacher-1', 'Electrónica 3A', '3.er Año');
@@ -463,7 +469,7 @@ test('AcademyService (Fases 1-4): Ficha StudentProfile, bloqueo secuencial (<70%
   assert.equal(teacherView.length, 1);
   assert.equal(teacherView[0].students[0].nationalId, 'V-31456789');
   assert.equal(teacherView[0].students[0].approvedLessons, 2);
-  assert.equal(teacherView[0].students[0].totalLessons, 12);
+  assert.equal(teacherView[0].students[0].totalLessons, 16);
 
   await assert.rejects(
     () => academy.getTeacherStudents('other-teacher', 'user', cls.id),
@@ -670,10 +676,10 @@ test('AcademyService (Rutas Temáticas Cortas + Bloqueo Secuencial + Laboratorio
     assert.equal(course.audience, 'student');
   }
 
-  // Electrónica Básica sigue intacta con 12 lecciones
+  // Electrónica Básica ahora incluye 16 lecciones (con Tutorial + 4 Prácticas Guiadas de Bloques)
   const eb = catalog.find((c) => c.id === 'electronica-basica');
   assert.ok(eb);
-  assert.equal(eb.lessons.length, 12);
+  assert.equal(eb.lessons.length, 16);
 
   // Bloqueo secuencial en nueva ruta: mjl-2 bloqueada antes de aprobar mjl-1
   await assert.rejects(

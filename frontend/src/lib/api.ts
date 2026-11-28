@@ -48,6 +48,30 @@ export interface LessonQuestion {
   explanation: string;
 }
 
+export interface LessonBlockMissionSpec {
+  title: string;
+  description: string;
+  recommendedBoardProfile: string;
+  wiringGuide: string;
+  requiredBlockGroups: Array<{
+    label: string;
+    anyOf: string[];
+  }>;
+  requireZeroErcErrors: boolean;
+}
+
+export interface LessonPromptBuilderSpec {
+  level: 'Intermedio' | 'Avanzado';
+  title: string;
+  subtitle: string;
+  defaultBoard: string;
+  defaultObjective: string;
+  defaultPeripherals: string;
+  defaultErrorHandling: string;
+  defaultOutputFormat: string;
+  auditChecklist: string[];
+}
+
 export interface CourseLesson {
   id: string;
   orderIndex?: number;
@@ -67,6 +91,8 @@ export interface CourseLesson {
     type: 'internal' | 'external';
     url: string;
     instructions: string;
+    blockMission?: LessonBlockMissionSpec;
+    promptBuilder?: LessonPromptBuilderSpec;
   };
   theoryBlocks: string[];
   questions: LessonQuestion[];

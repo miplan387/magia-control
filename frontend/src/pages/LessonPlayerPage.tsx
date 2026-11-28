@@ -64,6 +64,7 @@ import { Logo } from '../components/Logo';
 import { PcbBackground } from '../components/PcbBackground';
 import { StudentProfileModal } from '../components/StudentProfileModal';
 import { LessonMediaResources } from '../components/LessonMediaResources';
+import { PromptEngineeringBuilder } from '../components/lessons/PromptEngineeringBuilder';
 import { soundFx } from '../lib/soundFx';
 import {
   PEDAGOGY_TIER_META,
@@ -276,6 +277,11 @@ export const LessonPlayerPage: React.FC = () => {
 
   const handleOpenInIde = async () => {
     setOpeningIde(true);
+    const hasBlockMission = Boolean(lesson.labTool?.blockMission);
+    const missionQuery = hasBlockMission
+      ? `lessonId=${encodeURIComponent(lesson.id)}&courseId=${encodeURIComponent(course.id)}`
+      : '';
+    const baseRoute = hasBlockMission ? '/blocks' : ideBridge.targetRoute;
     try {
       sessionStorage.setItem('magia_starter_code', ideBridge.starterCode);
       if (isAuthenticated) {
@@ -287,12 +293,15 @@ export const LessonPlayerPage: React.FC = () => {
         await projectsApi.update(created.id, {
           codeData: ideBridge.starterCode,
         });
-        navigate(`${ideBridge.targetRoute}?projectId=${encodeURIComponent(created.id)}`);
+        const qs = missionQuery
+          ? `?projectId=${encodeURIComponent(created.id)}&${missionQuery}`
+          : `?projectId=${encodeURIComponent(created.id)}`;
+        navigate(`${baseRoute}${qs}`);
       } else {
-        navigate(ideBridge.targetRoute);
+        navigate(missionQuery ? `${baseRoute}?${missionQuery}` : baseRoute);
       }
     } catch {
-      navigate(ideBridge.targetRoute);
+      navigate(missionQuery ? `${baseRoute}?${missionQuery}` : baseRoute);
     } finally {
       setOpeningIde(false);
     }
@@ -941,29 +950,90 @@ export const LessonPlayerPage: React.FC = () => {
                     })}
                   </Grid>
 
+                  {lesson.labTool?.promptBuilder && (
+                    <PromptEngineeringBuilder
+                      spec={lesson.labTool.promptBuilder}
+                      onNotify={(msg) => setSnackbar(msg)}
+                      onSendToMagia={(assembledPrompt) => {
+                        try {
+                          sessionStorage.setItem('magia_prefill_prompt', assembledPrompt);
+                          void navigator.clipboard?.writeText(assembledPrompt);
+                        } catch {
+                          // ignore
+                        }
+                        navigate('/chat-ia');
+                      }}
+                    />
+                  )}
+
                   {lesson.labTool && (
                     <Paper
                       variant="outlined"
                       sx={{
                         p: 2.5,
                         borderRadius: 3,
-                        borderColor: '#FF00E5',
-                        background: 'rgba(255, 0, 229, 0.06)',
+                        borderColor: lesson.labTool.blockMission ? '#00F5D4' : '#FF00E5',
+                        background: lesson.labTool.blockMission
+                          ? 'rgba(0, 245, 212, 0.06)'
+                          : 'rgba(255, 0, 229, 0.06)',
                         display: 'flex',
                         flexDirection: 'column',
                         gap: 1.5,
                         mb: 3,
                       }}
                     >
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                        <ScienceRoundedIcon color="secondary" />
-                        <Typography variant="subtitle1" fontWeight={800}>
-                          Práctica de Laboratorio Recomendada
-                        </Typography>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <ScienceRoundedIcon color={lesson.labTool.blockMission ? 'primary' : 'secondary'} />
+                          <Typography variant="subtitle1" fontWeight={800}>
+                            {lesson.labTool.blockMission
+                              ? lesson.labTool.blockMission.title
+                              : 'Práctica de Laboratorio Recomendada'}
+                          </Typography>
+                        </Box>
+                        {lesson.labTool.blockMission && (
+                          <Chip
+                            size="small"
+                            color="primary"
+                            label="Verificador Automático ERC + Bloques"
+                            sx={{ fontWeight: 700 }}
+                          />
+                        )}
                       </Box>
+
                       <Typography variant="body2" color="text.secondary">
                         {lesson.labTool.instructions}
                       </Typography>
+
+                      {lesson.labTool.blockMission && (
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                          <Typography variant="caption" color="text.secondary">
+                            <strong>Diagrama de conexión sugerido:</strong>{' '}
+                            {lesson.labTool.blockMission.wiringGuide}
+                          </Typography>
+                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                            {lesson.labTool.blockMission.requiredBlockGroups.map((g) => (
+                              <Chip
+                                key={g.label}
+                                size="small"
+                                variant="outlined"
+                                label={`Requisito: ${g.label}`}
+                                sx={{ fontWeight: 600, fontSize: '0.72rem' }}
+                              />
+                            ))}
+                            {lesson.labTool.blockMission.requireZeroErcErrors && (
+                              <Chip
+                                size="small"
+                                color="success"
+                                variant="outlined"
+                                label="0 Errores Eléctricos (ERC)"
+                                sx={{ fontWeight: 700, fontSize: '0.72rem' }}
+                              />
+                            )}
+                          </Box>
+                        </Box>
+                      )}
+
                       {lesson.labTool.type === 'external' ? (
                         <Button
                           variant="outlined"
@@ -978,10 +1048,10 @@ export const LessonPlayerPage: React.FC = () => {
                         </Button>
                       ) : (
                         <Button
-                          variant="outlined"
+                          variant={lesson.labTool.blockMission ? 'contained' : 'outlined'}
                           color="primary"
                           onClick={() => navigate(lesson.labTool!.url)}
-                          sx={{ alignSelf: 'flex-start' }}
+                          sx={{ alignSelf: 'flex-start', fontWeight: 800 }}
                         >
                           {lesson.labTool.name}
                         </Button>

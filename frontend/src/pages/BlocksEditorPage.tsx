@@ -53,12 +53,14 @@ import {
 import { BoardPinoutPanel } from '../components/ide/BoardPinoutPanel';
 import { ModulesCatalogPanel } from '../components/ide/ModulesCatalogPanel';
 import { ModuleDatasheetCardModal } from '../components/ide/ModuleDatasheetCardModal';
+import { BlockLessonMissionCard } from '../components/ide/BlockLessonMissionCard';
 import { useIdeWorkspace } from '../context/IdeWorkspaceContext';
-import type { HardwareModuleSpec } from '../lib/hardwareModules';
-import { projectsApi } from '../lib/api';
-import type { CreateProjectPayload } from '../lib/api';
-import { BOARD_PROFILE_LIST, getBoardProfile } from '../lib/boardProfiles';
+import { useAuth } from '../context/AuthContext';
+import { academyApi, projectsApi } from '../lib/api';
+import type { CourseLesson, CreateProjectPayload } from '../lib/api';
+import { BOARD_PROFILE_LIST, getBoardProfile, isValidBoardProfileId } from '../lib/boardProfiles';
 import type { BoardProfileId } from '../lib/boardProfiles';
+import type { HardwareModuleSpec } from '../lib/hardwareModules';
 import {
   refreshWorkspacePinDropdowns,
   registerCustomBlocks,
@@ -92,6 +94,7 @@ export const BlocksEditorPage: React.FC = () => {
   const isDark = theme.palette.mode === 'dark';
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { isAuthenticated } = useAuth();
 
   const {
     projects,
@@ -134,6 +137,11 @@ export const BlocksEditorPage: React.FC = () => {
   const [projectModalOpen, setProjectModalOpen] = useState<boolean>(false);
   const [tutorialOpen, setTutorialOpen] = useState<boolean>(false);
   const [datasheetModule, setDatasheetModule] = useState<HardwareModuleSpec | null>(null);
+  const [activeMissionLesson, setActiveMissionLesson] = useState<CourseLesson | null>(null);
+  const [missionCourseId, setMissionCourseId] = useState<string>('electronica-basica');
+  const [workspaceBlockTypes, setWorkspaceBlockTypes] = useState<Set<string>>(() => new Set());
+  const [completingMission, setCompletingMission] = useState<boolean>(false);
+  const [missionCompleted, setMissionCompleted] = useState<boolean>(false);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string }>({
     open: false,
     message: '',
@@ -158,6 +166,37 @@ export const BlocksEditorPage: React.FC = () => {
       selectProject(queryId);
     }
   }, [searchParams, projects, activeProjectId, selectProject]);
+
+  // Cargar Misión de Lección si se abrió desde /cursos con ?lessonId=...
+  useEffect(() => {
+    const qLessonId = searchParams.get('lessonId');
+    const qCourseId = searchParams.get('courseId') || 'electronica-basica';
+    if (!qLessonId) {
+      setActiveMissionLesson(null);
+      return;
+    }
+    let mounted = true;
+    setMissionCourseId(qCourseId);
+    setMissionCompleted(false);
+    academyApi
+      .getCourse(qCourseId)
+      .then((course) => {
+        if (!mounted) return;
+        const found = course.lessons.find((l) => l.id === qLessonId) || null;
+        setActiveMissionLesson(found);
+        const recBoard = found?.labTool?.blockMission?.recommendedBoardProfile;
+        if (recBoard && isValidBoardProfileId(recBoard)) {
+          setBoardProfileId(recBoard);
+          setActiveBlocklyBoardProfile(recBoard);
+        }
+      })
+      .catch(() => {
+        if (mounted) setActiveMissionLesson(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [searchParams, setBoardProfileId]);
 
   const detectedPins = useMemo(
     () => extractSchematicConnections(schematicData || activeProject?.schematicData),
@@ -235,6 +274,7 @@ export const BlocksEditorPage: React.FC = () => {
     const profile = getBoardProfile(activeProfileRef.current);
     const report = validateWorkspaceERC(ws, profile, schematicRef.current);
     setValidationReport(report);
+    setWorkspaceBlockTypes(new Set(ws.getAllBlocks(false).map((b) => b.type)));
     applyWarningsToWorkspace(ws, report);
   }, [applyWarningsToWorkspace, setValidationReport]);
 
@@ -656,6 +696,43 @@ export const BlocksEditorPage: React.FC = () => {
     });
   };
 
+  const handleCompleteLessonMission = async () => {
+    if (!activeMissionLesson) return;
+    setCompletingMission(true);
+    try {
+      if (isAuthenticated) {
+        const res = await academyApi.completeLesson({
+          courseId: missionCourseId,
+          lessonId: activeMissionLesson.id,
+          score: 100,
+        });
+        setMissionCompleted(true);
+        setSnackbar({
+          open: true,
+          message:
+            res.praiseMessage ||
+            `¡Práctica "${activeMissionLesson.title}" verificada y completada (+${res.xpAwarded} XP)!`,
+        });
+      } else {
+        setMissionCompleted(true);
+        setSnackbar({
+          open: true,
+          message: `¡Práctica verificada con 0 errores ERC! Inicia sesión para guardar +${activeMissionLesson.xpReward} XP en tu perfil.`,
+        });
+      }
+    } catch (err: unknown) {
+      setSnackbar({
+        open: true,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo registrar el avance. Asegúrate de haber completado la lección anterior.',
+      });
+    } finally {
+      setCompletingMission(false);
+    }
+  };
+
   const codeLines = generatedCode.split('\n');
   const totalErcAlerts = validationReport.errorCount + validationReport.warningCount;
 
@@ -666,6 +743,22 @@ export const BlocksEditorPage: React.FC = () => {
     >
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {(error || projectsError) && <Alert severity="error">{error || projectsError}</Alert>}
+
+        {/* Tarjeta de Misión de Lección Guiada (si el alumno llegó con ?lessonId=...) */}
+        {activeMissionLesson?.labTool?.blockMission && (
+          <BlockLessonMissionCard
+            courseId={missionCourseId}
+            lesson={activeMissionLesson}
+            workspaceBlockTypes={workspaceBlockTypes}
+            ercErrorCount={validationReport.errorCount}
+            completing={completingMission}
+            completed={missionCompleted}
+            onCompleteMission={handleCompleteLessonMission}
+            onBackToLesson={() =>
+              navigate(`/cursos/${encodeURIComponent(missionCourseId)}/leccion/${encodeURIComponent(activeMissionLesson.id)}`)
+            }
+          />
+        )}
 
         {/* Diagrama Gráfico Interactivo de Flujo de Trabajo (5 Etapas) */}
         <WorkflowStepperBar

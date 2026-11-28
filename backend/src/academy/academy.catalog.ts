@@ -6,6 +6,30 @@ export interface LessonQuestion {
   explanation: string;
 }
 
+export interface LessonBlockMissionSpec {
+  title: string;
+  description: string;
+  recommendedBoardProfile: string;
+  wiringGuide: string;
+  requiredBlockGroups: Array<{
+    label: string;
+    anyOf: string[];
+  }>;
+  requireZeroErcErrors: boolean;
+}
+
+export interface LessonPromptBuilderSpec {
+  level: 'Intermedio' | 'Avanzado';
+  title: string;
+  subtitle: string;
+  defaultBoard: string;
+  defaultObjective: string;
+  defaultPeripherals: string;
+  defaultErrorHandling: string;
+  defaultOutputFormat: string;
+  auditChecklist: string[];
+}
+
 export interface CourseLesson {
   id: string;
   title: string;
@@ -24,6 +48,8 @@ export interface CourseLesson {
     type: 'internal' | 'external';
     url: string;
     instructions: string;
+    blockMission?: LessonBlockMissionSpec;
+    promptBuilder?: LessonPromptBuilderSpec;
   };
   theoryBlocks: string[];
   questions: LessonQuestion[];
@@ -47,15 +73,15 @@ export interface CourseDefinition {
 export const ACADEMY_COURSES: CourseDefinition[] = [
   {
     id: 'electronica-basica',
-    title: 'Electrónica Básica y Aplicada (12 Lecciones)',
-    subtitle: 'Domina desde circuitos cerrados, Ley de Ohm y multímetro hasta sensores analógicos, Puente H, microcontroladores ESP32, ADC, I2C y un proyecto integrador.',
+    title: 'Electrónica Básica y Aplicada (16 Lecciones)',
+    subtitle: 'Domina desde circuitos cerrados, Ley de Ohm y multímetro hasta tutorial completo + 4 prácticas guiadas en el Editor de Bloques (ESP32, ESP8266 OLED y Arduino), ADC, I2C y un proyecto integrador.',
     audience: 'student',
     level: 'Principiante',
     ageRange: '8–18+ años',
     color: '#00F5D4',
     icon: 'bolt',
-    estimatedHours: 14,
-    tags: ['12 Lecciones', 'Ley de Ohm', 'Multímetro', 'Sensores LDR/NTC', 'Puente H', 'ESP32 & ADC', 'UART/I2C'],
+    estimatedHours: 18,
+    tags: ['16 Lecciones', 'Ley de Ohm', 'Editor de Bloques', 'ESP32 & ESP8266 OLED', 'HC-SR04', 'Servos', 'ERC'],
     recommendedMaterials: ['Protoboard 830 puntos', 'Kit resistencias 220Ω-10kΩ', 'LEDs 5mm', 'Multímetro digital', 'LDR y Termistor NTC', 'ESP32 DevKit v1'],
     lessons: [
       {
@@ -336,20 +362,32 @@ export const ACADEMY_COURSES: CourseDefinition[] = [
       },
       {
         id: 'eb-9',
-        title: 'Introducción a Microcontroladores (ESP32 y Arduino: Pines GPIO)',
-        summary: 'Comprende la arquitectura de un microcontrolador, niveles lógicos 3.3V vs 5V y configuración segura de pines GPIO.',
-        durationMin: 8,
-        xpReward: 90,
+        title: 'Introducción a Microcontroladores y Tutorial del Editor de Bloques (ESP32 / ESP8266)',
+        summary: 'Aprende arquitectura GPIO (3.3V vs 5V) y domina paso a paso el Editor de Bloques de MagIA-Control: Selector de Placas, Pines del Módulo, flujo de 5 etapas, ERC y tu primer LED inteligente.',
+        durationMin: 10,
+        xpReward: 95,
         labTool: {
-          name: 'Programar GPIO en Editor de Bloques MagIA-Control',
+          name: 'Abrir Práctica Inicial en Editor de Bloques',
           type: 'internal',
-          url: '/blocks',
-          instructions: 'Configura un pin como salida digital y crea una secuencia de encendido y lectura de pulsador.',
+          url: '/blocks?lessonId=eb-9&courseId=electronica-basica',
+          instructions: 'Ejercicio Guiado "Tu Primer LED Inteligente": elige ESP32 DevKit V1, abre "Pines del Módulo", ensambla Al iniciar / Por siempre con LED integrado o salida digital + Esperar 500 ms y verifica 0 errores ERC.',
+          blockMission: {
+            title: 'Misión Inicial: Tu Primer LED Inteligente',
+            description: 'Ensambla el bloque Setup/Loop, enciende/apaga el LED (integrado o externo) con una pausa de tiempo y verifica que el diagnóstico ERC marque 0 errores.',
+            recommendedBoardProfile: 'esp32_devkit_v1',
+            wiringGuide: 'Placa ESP32 DevKit V1: usa el LED azul integrado en GPIO 2 o conecta un LED 5mm + resistencia 220Ω en GPIO 5 hacia GND.',
+            requiredBlockGroups: [
+              { label: 'Bloque principal "Al iniciar / Por siempre"', anyOf: ['magia_setup_loop'] },
+              { label: 'Control de LED integrado o Salida Digital', anyOf: ['magia_led_builtin', 'magia_digital_write'] },
+              { label: 'Temporización con "Esperar ... ms"', anyOf: ['magia_delay_ms'] },
+            ],
+            requireZeroErcErrors: true,
+          },
         },
         theoryBlocks: [
-          'Un microcontrolador integra procesador (CPU), memoria Flash/RAM y periféricos en un solo chip. Ejecuta primero una rutina de configuración (`setup`) y luego un ciclo infinito (`loop`).',
-          'Los pines GPIO (General Purpose Input/Output) pueden configurarse como OUTPUT para encender LEDs/relés o como INPUT / INPUT_PULLUP para leer botones y sensores digitales.',
-          'Regla de oro eléctrica: Arduino UNO trabaja con lógica de 5V, mientras que el ESP32 trabaja a 3.3V (y sus pines GPIO 34–39 son solo de entrada). Nunca inyectes 5V directos en un GPIO de 3.3V.',
+          'Un microcontrolador integra procesador (CPU), memoria Flash/RAM y periféricos en un solo chip. Ejecuta primero una rutina única de configuración (`setup`) y luego un ciclo infinito (`loop`). Regla de oro eléctrica: Arduino UNO trabaja a 5V, mientras ESP32 y ESP8266 operan a 3.3V (en ESP32 los pines GPIO 34–39 son solo entrada).',
+          'Tutorial del Editor de Bloques MagIA-Control (Flujo de 5 Etapas): (1) Elige tu placa en el Selector (ESP32 DevKit, ESP8266 0.96" OLED, Arduino UNO o STM32) y pulsa "Pines del Módulo" para ver el pinout interactivo; (2) Arrastra bloques desde Programa, GPIO y Módulos Arduino dentro de "Al iniciar / Por siempre"; (3) Revisa la barra de Validación ERC (0 errores eléctricos/lógicos) y pulsa "Esquemático" para sincronizar tu circuito automáticamente; (4) Simula el comportamiento virtualmente; (5) Descarga o carga el código C++/MicroPython a hardware real.',
+          'Ejercicio Guiado — "Tu Primer LED Inteligente": abre el Editor de Bloques desde el botón de esta lección, comprueba en "Pines del Módulo" que el LED integrado está en GPIO 2 (ESP32) o D13 (Arduino), coloca un bloque de encendido, una espera de 500 ms y un apagado dentro del Bucle, y valida que el panel derecho genere código limpio sin alertas ERC.',
         ],
         questions: [
           {
@@ -361,14 +399,223 @@ export const ACADEMY_COURSES: CourseDefinition[] = [
           },
           {
             id: 'eb-9-q2',
-            prompt: '¿Por qué es útil configurar un pulsador en modo INPUT_PULLUP?',
+            prompt: '¿Qué detecta automáticamente el Validador ERC en el Editor de Bloques de MagIA-Control antes de conectar hardware?',
             options: [
-              'Evita lecturas flotantes activando una resistencia interna hacia VCC',
-              'Duplica la velocidad del procesador',
-              'Permite alimentar un motor de 12V desde el botón',
+              'Colisiones de pines, escritura en pines solo-entrada (GPIO 34–39) y conflictos con la OLED integrada',
+              'El precio del boleto de autobús',
+              'Solo el color del fondo de pantalla',
             ],
             correctIndex: 0,
-            explanation: 'La resistencia pull-up interna fija un estado lógico definido (HIGH) cuando el botón no está presionado.',
+            explanation: 'El motor ERC valida en vivo reglas eléctricas y lógicas de cada placa para evitar errores de cableado.',
+          },
+        ],
+      },
+      {
+        id: 'eb-blocks-1',
+        title: 'Práctica 1 (Bloques): Semáforo Peatonal con Pulsador y Lógica Condicional',
+        summary: 'Diseña un cruce peatonal inteligente en bloques leyendo un pulsador con INPUT_PULLUP y controlando LEDs con decisiones condicionales.',
+        durationMin: 10,
+        xpReward: 100,
+        labTool: {
+          name: 'Abrir Práctica 1 en Editor de Bloques',
+          type: 'internal',
+          url: '/blocks?lessonId=eb-blocks-1&courseId=electronica-basica',
+          instructions: 'Construye el semáforo peatonal en ESP32 DevKit V1 usando un bloque de pulsador (o lectura digital), un bloque condicional Si/Sino y salidas digitales para las luces verde y roja.',
+          blockMission: {
+            title: 'Práctica 1: Semáforo Peatonal con Pulsador',
+            description: 'Lee el estado de un pulsador peatonal y utiliza lógica condicional (Si / Sino) para cambiar las salidas digitales de los LEDs del semáforo con 0 errores ERC.',
+            recommendedBoardProfile: 'esp32_devkit_v1',
+            wiringGuide: 'ESP32 DevKit V1: Pulsador en GPIO 4 → GND (INPUT_PULLUP) · LED Verde + R 220Ω en GPIO 5 · LED Rojo + R 220Ω en GPIO 18.',
+            requiredBlockGroups: [
+              { label: 'Lectura de Pulsador o Entrada Digital', anyOf: ['magia_button_read', 'magia_digital_read'] },
+              { label: 'Estructura Condicional (Si / Sino)', anyOf: ['controls_if'] },
+              { label: 'Control de Salida Digital para LEDs', anyOf: ['magia_digital_write'] },
+            ],
+            requireZeroErcErrors: true,
+          },
+        },
+        theoryBlocks: [
+          'En un semáforo peatonal, el tráfico circula normalmente (LED Verde en HIGH, Rojo en LOW) hasta que un peatón presiona el pulsador. Gracias al bloque "Pulsador presionado en ...", MagIA-Control configura automáticamente `INPUT_PULLUP` evitando resistencias externas.',
+          'Guía Paso a Paso: (1) Selecciona ESP32 DevKit V1; (2) Dentro del Bucle arrastra un bloque `Si / Hacer / Sino` desde Control; (3) Coloca el bloque `Pulsador presionado en GPIO 4` como condición; (4) En la rama `Hacer`, enciende el LED Rojo (GPIO 18 = HIGH), apaga el Verde (GPIO 5 = LOW) y espera 3000 ms; (5) En `Sino`, mantén el Verde encendido.',
+          'Revisa el panel "Pines del Módulo" para confirmar que GPIO 4, GPIO 5 y GPIO 18 aparecen iluminados en turquesa sin colisiones ni pines strapping, y pulsa "Esquemático" para ver el circuito cableado automáticamente.',
+        ],
+        questions: [
+          {
+            id: 'eb-blocks-1-q1',
+            prompt: '¿Qué bloque permite que el semáforo cambie de luz verde a roja únicamente cuando alguien presiona el pulsador?',
+            options: [
+              'El bloque condicional Si / Sino (controls_if) evaluando la lectura del pulsador',
+              'Un bloque de comentario vacío',
+              'Eliminar el bloque Setup/Loop',
+            ],
+            correctIndex: 0,
+            explanation: 'La estructura condicional `if / else` toma decisiones en tiempo real según el estado del botón.',
+          },
+          {
+            id: 'eb-blocks-1-q2',
+            prompt: 'Al usar el bloque de Pulsador con INPUT_PULLUP en el ESP32, ¿a qué terminal se conecta el otro extremo del botón?',
+            options: ['A Tierra (GND)', 'A 12V directos', 'A un pin analógico solo-entrada sin resistencia'],
+            correctIndex: 0,
+            explanation: 'Con pull-up interno el pin lee HIGH en reposo y baja a LOW al cerrarse contra GND.',
+          },
+        ],
+      },
+      {
+        id: 'eb-blocks-2',
+        title: 'Práctica 2 (Bloques): Radar Ultrasónico HC-SR04 con Alerta Sonora y Serial',
+        summary: 'Mide distancia en tiempo real con un sensor HC-SR04, dispara un Buzzer cuando un objeto se acerca a menos de 20 cm y reporta por Monitor Serial.',
+        durationMin: 12,
+        xpReward: 105,
+        labTool: {
+          name: 'Abrir Práctica 2 en Editor de Bloques',
+          type: 'internal',
+          url: '/blocks?lessonId=eb-blocks-2&courseId=electronica-basica',
+          instructions: 'Combina el sensor ultrasónico HC-SR04 (TRIG y ECHO en pines distintos), una decisión condicional (< 20 cm), el Buzzer de tonos y mensajes en el Monitor Serial.',
+          blockMission: {
+            title: 'Práctica 2: Radar Ultrasónico con Alerta Sonora',
+            description: 'Mide distancia con HC-SR04, evalúa un umbral de peligro con Si/Sino, activa el Buzzer y envía el reporte por Monitor Serial sin errores ERC.',
+            recommendedBoardProfile: 'esp32_devkit_v1',
+            wiringGuide: 'ESP32 DevKit V1: HC-SR04 TRIG → GPIO 5, ECHO → GPIO 18 (con divisor 5V→3.3V en hardware real) · Buzzer Pasivo → GPIO 19.',
+            requiredBlockGroups: [
+              { label: 'Lectura del Sensor Ultrasónico HC-SR04', anyOf: ['magia_ultrasonic_read'] },
+              { label: 'Alerta Sonora con Buzzer (Tono Hz)', anyOf: ['magia_buzzer_tone'] },
+              { label: 'Telemetría por Monitor Serial', anyOf: ['magia_serial_print'] },
+              { label: 'Decisión Condicional de Umbral', anyOf: ['controls_if'] },
+            ],
+            requireZeroErcErrors: true,
+          },
+        },
+        theoryBlocks: [
+          'El radar ultrasónico HC-SR04 funciona como un sonar de estacionamiento vehicular: envía un pulso por TRIG y cronometra el eco en ECHO. Regla ERC crítica: TRIG y ECHO jamás pueden compartir el mismo pin GPIO.',
+          'Guía Paso a Paso: (1) En `Setup`, añade `Iniciar Serial a 115200 baudios`; (2) En `Loop`, agrega un bloque `Si` comparando `Distancia HC-SR04 (TRIG=5, ECHO=18) < 20`; (3) Si se cumple, emite un pitido con `Buzzer en GPIO 19 tono 1200 Hz por 250 ms` y envía `"¡Obstáculo cercano!"` por Serial.',
+          'Consulta la Ficha Técnica del HC-SR04 en el botón "Módulos": recuerda que en un montaje físico con ESP32 (3.3V) el pin ECHO de 5V requiere un divisor resistivo 1kΩ + 2kΩ para proteger el microcontrolador.',
+        ],
+        questions: [
+          {
+            id: 'eb-blocks-2-q1',
+            prompt: '¿Qué alerta lanzará el validador ERC si asignas por error el Pin 5 tanto a TRIG como a ECHO del HC-SR04?',
+            options: [
+              'Error ERC de TRIG y ECHO en el mismo pin + colisión de GPIO',
+              'Ninguna alerta, duplica el alcance del sensor',
+              'Cambia el sensor a pantalla OLED',
+            ],
+            correctIndex: 0,
+            explanation: 'TRIG (salida) y ECHO (entrada) necesitan dos pines independientes para medir el eco.',
+          },
+          {
+            id: 'eb-blocks-2-q2',
+            prompt: '¿Qué bloque debes colocar en Setup para que los mensajes de `Enviar por Serial` sean legibles sin advertencias ERC?',
+            options: [
+              'Iniciar Serial a 115200 baudios (magia_serial_begin)',
+              'Limpiar pantalla OLED',
+              'Mover Servo a 180°',
+            ],
+            correctIndex: 0,
+            explanation: 'Inicializar la velocidad en baudios en Setup habilita el puerto UART del microcontrolador.',
+          },
+        ],
+      },
+      {
+        id: 'eb-blocks-3',
+        title: 'Práctica 3 (Bloques): Estación Ambiental en Pantalla OLED (ESP8266 0.96" OLED / ESP32)',
+        summary: 'Lee temperatura y humedad con DHT11/DHT22 y muéstralos en una pantalla OLED SSD1306 respetando el bus I2C integrado.',
+        durationMin: 12,
+        xpReward: 110,
+        labTool: {
+          name: 'Abrir Práctica 3 en Editor de Bloques',
+          type: 'internal',
+          url: '/blocks?lessonId=eb-blocks-3&courseId=electronica-basica',
+          instructions: 'Selecciona la placa "ESP8266 0.96\\" OLED Module (HW-364A)" (o ESP32), inicializa la OLED en Setup, lee el sensor DHT en un pin libre (ej. D1/GPIO 5) e imprime los datos en pantalla.',
+          blockMission: {
+            title: 'Práctica 3: Estación Ambiental en Pantalla OLED',
+            description: 'Inicializa la pantalla OLED SSD1306, lee un sensor DHT11/DHT22 en un pin libre y muestra los valores en la OLED sin invadir los pines I2C reservados.',
+            recommendedBoardProfile: 'esp8266_oled_096',
+            wiringGuide: 'ESP8266 0.96" OLED (HW-364A): OLED integrada en SDA=GPIO14 (D6) y SCL=GPIO12 (D5) [RESERVADOS] · Conecta DHT11/DHT22 DATA al pin libre D1 (GPIO 5).',
+            requiredBlockGroups: [
+              { label: 'Lectura de Sensor DHT11 / DHT22', anyOf: ['magia_dht_read'] },
+              { label: 'Inicialización de Pantalla OLED 0.96"', anyOf: ['magia_oled_init'] },
+              { label: 'Escritura en Pantalla OLED (X, Y)', anyOf: ['magia_oled_print'] },
+            ],
+            requireZeroErcErrors: true,
+          },
+        },
+        theoryBlocks: [
+          'El módulo ESP8266 0.96" OLED (HW-364A) integra de fábrica una pantalla gráfica SSD1306 de 128×64 píxeles conectada a `SDA = GPIO 14 (D6)` y `SCL = GPIO 12 (D5)`. Cuando eliges esta placa en el Editor de Bloques, MagIA-Control genera automáticamente `Wire.begin(14, 12)` en C++ y `SoftI2C(scl=Pin(12), sda=Pin(14))` en MicroPython.',
+          'Guía Paso a Paso: (1) Selecciona la placa `ESP8266 0.96" OLED Module` y abre "Pines del Módulo" para ver los pines púrpura reservados de la OLED; (2) En `Setup`, agrega `Iniciar Pantalla OLED 0.96"`; (3) En `Loop`, agrega `Limpiar pantalla OLED`, imprime un título en X=0, Y=8 y la lectura `Leer DHT11/DHT22 en D1/GPIO 5` en X=0, Y=32; (4) Espera 2000 ms entre lecturas.',
+          'Prueba didáctica ERC: si intentas conectar el DHT al pin GPIO 14 o GPIO 12 en la placa ESP8266 OLED, el validador marcará un error rojo inmediato (`OLED_PIN_RESERVED`) protegiendo la pantalla integrada.',
+        ],
+        questions: [
+          {
+            id: 'eb-blocks-3-q1',
+            prompt: 'En el módulo ESP8266 0.96" OLED (HW-364A), ¿por qué NO debes conectar un sensor DHT al GPIO 14 o GPIO 12?',
+            options: [
+              'Porque están reservados internamente por el bus I2C (SDA/SCL) de la pantalla OLED integrada',
+              'Porque esos pines son de 24V AC',
+              'Porque el ESP8266 no soporta pantallas',
+            ],
+            correctIndex: 0,
+            explanation: 'Usar GPIO 14 o GPIO 12 como GPIO genérico interrumpe la comunicación I2C de la OLED integrada.',
+          },
+          {
+            id: 'eb-blocks-3-q2',
+            prompt: '¿Qué bloque es indispensable colocar dentro de Setup antes de escribir texto en la OLED?',
+            options: [
+              'Iniciar Pantalla OLED 0.96" SSD1306 (magia_oled_init)',
+              'Motor DC L298N',
+              'Lectura de Potenciómetro',
+            ],
+            correctIndex: 0,
+            explanation: 'Inicializa el bus I2C y el controlador SSD1306 en la dirección 0x3C.',
+          },
+        ],
+      },
+      {
+        id: 'eb-blocks-4',
+        title: 'Práctica 4 (Bloques): Barrera Automática con Servomotor, Contador y Funciones',
+        summary: 'Construye una barrera vehicular modular usando Servomotor SG90, una variable contadora de vehículos y una función propia reutilizable.',
+        durationMin: 12,
+        xpReward: 115,
+        labTool: {
+          name: 'Abrir Práctica 4 en Editor de Bloques',
+          type: 'internal',
+          url: '/blocks?lessonId=eb-blocks-4&courseId=electronica-basica',
+          instructions: 'Crea una variable `vehiculos`, define una función propia (ej. `abrirBarrera`) que mueva el Servomotor SG90 de 0° a 90° y vuelva a cerrarse, y llámala desde el bucle principal con 0 errores ERC.',
+          blockMission: {
+            title: 'Práctica 4: Barrera Automática Modular con Funciones',
+            description: 'Combina un Servomotor SG90, una variable de conteo y una función personalizada reutilizable manteniendo 0 errores ERC.',
+            recommendedBoardProfile: 'arduino_uno',
+            wiringGuide: 'Arduino UNO: Servomotor SG90 señal PWM en ~D9 (alimentado con 5V externo y GND común) · Pulsador o HC-SR04 opcional en D7/D8.',
+            requiredBlockGroups: [
+              { label: 'Control de Servomotor SG90 (0–180°)', anyOf: ['magia_servo_write'] },
+              { label: 'Variable de Conteo (Establecer variable)', anyOf: ['variables_set'] },
+              { label: 'Función Personalizada Reutilizable', anyOf: ['procedures_defnoreturn', 'procedures_defreturn'] },
+            ],
+            requireZeroErcErrors: true,
+          },
+        },
+        theoryBlocks: [
+          'Cuando un programa crece, repetir los mismos bloques vuelve difícil mantenerlo. Las **Funciones** encapsulan una secuencia completa (como abrir la barrera, esperar 3 segundos y cerrarla) bajo un nombre claro y reutilizable.',
+          'Guía Paso a Paso: (1) Selecciona `Arduino UNO` (o ESP32); (2) En la categoría **Variables**, crea la variable `vehiculos` e inicialízala en `0` dentro de `Setup`; (3) En la categoría **Funciones**, define `abrirBarrera` moviendo el Servo en ~D9 a `90°`, esperando `2500 ms` y volviendo a `0°`; (4) En `Loop`, llama a `abrirBarrera` y suma 1 a `vehiculos`.',
+          'Observa el panel de código generado: en Arduino UNO el generador incluye automáticamente `#include <Servo.h>`, mientras que si cambias la placa a ESP32 cambia a `#include <ESP32Servo.h>` sin que tengas que reescribir nada.',
+        ],
+        questions: [
+          {
+            id: 'eb-blocks-4-q1',
+            prompt: '¿Cuál es el rango angular seguro que acepta un servomotor estándar SG90 para evitar forzar sus engranajes?',
+            options: ['0° a 180°', '-360° a 720°', '0° a 1000°'],
+            correctIndex: 0,
+            explanation: 'Los servomotores estándar SG90 tienen topes mecánicos entre 0° y 180°; el ERC advierte si superas ese rango.',
+          },
+          {
+            id: 'eb-blocks-4-q2',
+            prompt: '¿Qué ventaja aporta encapsular el movimiento de la barrera dentro de una Función en Blockly?',
+            options: [
+              'Permite reutilizar la secuencia desde distintos puntos del programa manteniendo código modular y limpio',
+              'Hace que el servomotor ya no necesite cable GND',
+              'Convierte el servo en una pantalla LCD',
+            ],
+            correctIndex: 0,
+            explanation: 'Las funciones estructuran la lógica en bloques reutilizables que se traducen directamente a funciones `void` en C++ y `def` en Python.',
           },
         ],
       },
@@ -565,6 +812,64 @@ export const ACADEMY_COURSES: CourseDefinition[] = [
           },
         ],
       },
+      {
+        id: 'rm-3',
+        title: 'Programación No Bloqueante (millis()) e Ingeniería de Prompts Estructurados para Microcontroladores',
+        summary: 'Da el salto definitivo a código puro C++ / MicroPython sin bloques: domina máquinas de estado con millis() y redacta prompts de ingeniería auditables con IA.',
+        durationMin: 14,
+        xpReward: 120,
+        labTool: {
+          name: 'Abrir Asistente MagIA (Modo Código Puro)',
+          type: 'internal',
+          url: '/chat-ia',
+          instructions: 'Usa el Constructor Interactivo de Prompts Profesionales de esta lección para generar firmware C++ no bloqueante con validación isnan() y audítalo antes de compilar.',
+          promptBuilder: {
+            level: 'Intermedio',
+            title: 'Constructor de Prompt Profesional (Nivel Maker — Código Puro C++/MicroPython)',
+            subtitle: 'Reemplaza prompts vagos ("hazme un código de ESP32") por especificaciones técnicas exactas de hardware, tiempos sin delay() y manejo de fallos.',
+            defaultBoard: 'ESP32 DevKit V1 (3.3V) · DHT22 en GPIO 5 · Relé optoacoplado en GPIO 18 · LED estado en GPIO 2 · Pulsador INPUT_PULLUP en GPIO 4',
+            defaultObjective: 'Controlar un ventilador por relé si la temperatura supera 28.0 °C (histéresis 1.5 °C) mientras el LED parpadea cada 500 ms y el botón permite paro manual instantáneo usando arquitectura 100% no bloqueante con millis().',
+            defaultPeripherals: 'Librería DHT.h, Monitor Serial 115200 baudios, máquina de estados finitos (IDLE / COOLING / FAULT), cero llamadas a delay().',
+            defaultErrorHandling: 'Validar siempre isnan(temp) e isnan(hum); tras 3 lecturas inválidas consecutivas pasar a estado FAULT, apagar el relé por seguridad y reportar error estructurado por Serial.',
+            defaultOutputFormat: 'Entregar código completo compilable en Arduino C++ con constantes constexpr al inicio, comentarios técnicos por función y una tabla breve de verificación de pines.',
+            auditChecklist: [
+              '¿Se especificaron la placa exacta (3.3V/5V) y cada pin GPIO evitando pines strapping o input-only?',
+              '¿El código elimina `delay()` usando `unsigned long` y resta segura `millis() - lastTick >= interval`?',
+              '¿Valida lecturas inválidas con `isnan()` / timeouts en sensores antes de activar actuadores?',
+              '¿Auditaste el código línea por línea para confirmar librerías reales y ausencia de pines inventados?',
+            ],
+          },
+        },
+        theoryBlocks: [
+          'En proyectos reales (Nivel Intermedio / Maker), `delay(2000)` congela por completo el procesador: el microcontrolador ignora botones de emergencia, comunicaciones y alarmas. La solución profesional es la programación no bloqueante usando `millis()` (`if (millis() - ultimoTiempo >= intervalo)`), permitiendo ejecutar múltiples tareas concurrentes con precisión.',
+          'Ingeniería de Prompts Estructurados (Los 4 Pilares): pedirle a una IA "hazme un programa de sensor" genera código frágil con pines inventados y `delay()`. Un prompt profesional SIEMPRE especifica: (1) Placa y Pinout exacto con voltaje lógico; (2) Arquitectura no bloqueante sin `delay()`; (3) Validación defensiva de sensores (`isnan()`, límites físicos y antirrebote); y (4) Formato de salida verificable.',
+          'Auditoría Crítica del Código Generado por IA: nunca cargues código generado sin revisarlo. Verifica 4 puntos: que ningún pin `INPUT_ONLY` (ESP32 GPIO 34–39) esté como `OUTPUT`, que las variables de tiempo sean `unsigned long` (para soportar desbordamiento a los 49 días), que el `Serial.begin` coincida en baudios y que ante fallo del sensor el actuador pase a estado seguro (fail-safe).',
+        ],
+        questions: [
+          {
+            id: 'rm-3-q1',
+            prompt: '¿Por qué un ingeniero evita usar `delay(5000)` en firmware real con sensores y pulsadores?',
+            options: [
+              'Porque bloquea el CPU impidiendo leer botones, alarmas o telemetría durante esos 5 segundos',
+              'Porque `delay()` borra la memoria Flash del ESP32',
+              'Porque C++ no soporta números mayores a 100',
+            ],
+            correctIndex: 0,
+            explanation: 'Con `millis()` el loop sigue ejecutándose miles de veces por segundo y responde al instante a cualquier evento.',
+          },
+          {
+            id: 'rm-3-q2',
+            prompt: '¿Qué elementos clave debe incluir un Prompt Profesional para generar firmware confiable con IA?',
+            options: [
+              'Placa y pinout exacto, arquitectura sin delay(), validación de fallos (isnan/timeout) y criterios de seguridad fail-safe',
+              'Solo escribir "haz un código que funcione rápido"',
+              'Omitir la placa para que la IA adivine los pines',
+            ],
+            correctIndex: 0,
+            explanation: 'Especificar hardware, arquitectura no bloqueante y manejo de errores reduce drásticamente errores y alucinaciones de pines.',
+          },
+        ],
+      },
     ],
   },
   {
@@ -674,6 +979,64 @@ export const ACADEMY_COURSES: CourseDefinition[] = [
             ],
             correctIndex: 0,
             explanation: 'En electromedicina y potencia AC, el aislamiento galvánico salva vidas y protege la electrónica de control.',
+          },
+        ],
+      },
+      {
+        id: 'iot-2',
+        title: 'Arquitectura IoT Industrial (MQTT / JSON / Watchdog) y Depuración Asistida por IA de Grado Producción',
+        summary: 'Diseña firmware 100% en código puro de nivel industrial con FreeRTOS, reconexión Wi-Fi/MQTT sin bloqueo, Watchdog hardware, payloads JSON seguros y auditoría asistida por IA.',
+        durationMin: 16,
+        xpReward: 140,
+        labTool: {
+          name: 'Auditar Arquitectura en MagIA IA (Producción)',
+          type: 'internal',
+          url: '/chat-ia',
+          instructions: 'Construye un prompt de arquitectura industrial de 5 capas (Hardware/FreeRTOS, MQTT+TLS, JSON sin fragmentación de Heap, Watchdog WDT y pruebas de estrés) y evalúa el firmware resultante.',
+          promptBuilder: {
+            level: 'Avanzado',
+            title: 'Constructor de Prompt de Grado Producción (Nivel Ingeniero — IoT Industrial)',
+            subtitle: 'Especifica arquitectura multi-tarea FreeRTOS, reconexión exponencial Wi-Fi/MQTT, Watchdog Timer (esp_task_wdt) y buffers estáticos sin fugas de memoria.',
+            defaultBoard: 'ESP32-S3 DevKitC-1 (Dual-Core FreeRTOS) · BME280 I2C (SDA=GPIO 8, SCL=GPIO 9) · Relé SSR-40DA en GPIO 15 · RS-485 MAX3485 en UART2 (GPIO 17/18)',
+            defaultObjective: 'Telemetría industrial continua cada 5 s por MQTT (QoS 1) con JSON estructurado (deviceId, temp, press, rssi, uptimeMs) y recepción remota de consignas de control en Core 0/Core 1 separados.',
+            defaultPeripherals: 'WiFi + PubSubClient / esp_mqtt_client con TLS, ArduinoJson v7 con JsonDocument acotado, FreeRTOS xTaskCreatePinnedToCore + Queue segura entre tareas, Hardware Watchdog (esp_task_wdt_init 10s).',
+            defaultErrorHandling: 'Reconexión no bloqueante con backoff exponencial (2s→60s), cero uso de `String` dinámico en bucles críticos (usar `char buf[256]` + `snprintf`), reinicio seguro ante bloqueo por WDT y estado fail-safe en el SSR si se pierde el broker >60s.',
+            defaultOutputFormat: 'Proveer arquitectura modular (.h/.cpp), diagrama de tareas/colas FreeRTOS, plan de pruebas de estrés (caída de Wi-Fi, JSON malformado, sensor desconectado) y verificación de memoria libre (`esp_get_free_heap_size()`).',
+            auditChecklist: [
+              '¿Se evitó la fragmentación de Heap eliminando concatenaciones de `String` dentro de tareas periódicas?',
+              '¿Existe reconexión no bloqueante con backoff y Watchdog (`esp_task_wdt_reset()`) activo?',
+              '¿Se validan claves, tipos y rangos al deserializar comandos MQTT JSON (protección contra payloads malformados)?',
+              '¿Se probó el comportamiento fail-safe al desconectar el Wi-Fi o el sensor por más de 60 segundos?',
+            ],
+          },
+        },
+        theoryBlocks: [
+          'En un despliegue IoT real 24/7, el prototipo de laboratorio falla en pocos días por 4 causas clásicas: fragmentación de RAM Heap (por abusar de `String` en C++), cuelgues silenciosos de Wi-Fi sin reconexión no bloqueante, ausencia de Watchdog Timer (WDT) y falta de validación en comandos remotos MQTT/JSON.',
+          'Arquitectura Multi-Tarea Profesional en ESP32: separa la adquisición determinista de sensores/actuadores (Core 1) de la pila de red Wi-Fi/MQTT/TLS (Core 0) comunicándolas mediante colas `xQueueSend` de FreeRTOS, serializando JSON con buffers fijos y alimentando periódicamente el Watchdog hardware (`esp_task_wdt_reset()`).',
+          'Depuración y Endurecimiento Asistido por IA: utiliza prompts de revisión adversarial ("Actúa como ingeniero de firmware embebido: busca condiciones de carrera, fugas de heap, bloqueos en reconexión y vulnerabilidades en el parser JSON") junto a pruebas de estrés de desconexión de red y monitoreo continuo de `ESP.getFreeHeap()`.',
+        ],
+        questions: [
+          {
+            id: 'iot-2-q1',
+            prompt: '¿Qué función cumple el Hardware Watchdog Timer (WDT) en un nodo IoT industrial 24/7?',
+            options: [
+              'Reinicia automáticamente el microcontrolador si el firmware se congela y deja de reportar latido dentro del tiempo límite',
+              'Incrementa el brillo de los LEDs externos',
+              'Reemplaza la fuente de alimentación de 5V',
+            ],
+            correctIndex: 0,
+            explanation: 'El WDT garantiza auto-recuperación autónoma ante bloqueos imprevistos de red o periféricos I2C/SPI.',
+          },
+          {
+            id: 'iot-2-q2',
+            prompt: '¿Por qué se prefieren buffers fijos (`char[]` + `snprintf`) sobre concatenaciones repetidas de `String` en firmware IoT continuo?',
+            options: [
+              'Para evitar la fragmentación progresiva de la memoria Heap que causa reinicios tras horas o días de operación',
+              'Porque `char[]` solo funciona con Wi-Fi 6',
+              'Porque JSON no acepta texto en C++',
+            ],
+            correctIndex: 0,
+            explanation: 'Los buffers estáticos mantienen uso de RAM constante y predecible en sistemas embebidos sin recolector de basura.',
           },
         ],
       },
