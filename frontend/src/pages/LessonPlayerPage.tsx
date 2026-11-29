@@ -63,6 +63,7 @@ import { useThemeContext } from '../context/ThemeContext';
 import { Logo } from '../components/Logo';
 import { PcbBackground } from '../components/PcbBackground';
 import { StudentProfileModal } from '../components/StudentProfileModal';
+import { getPracticeCompletion } from '../lib/lessonPracticeCatalog';
 import { LessonMediaResources } from '../components/LessonMediaResources';
 import { PromptEngineeringBuilder } from '../components/lessons/PromptEngineeringBuilder';
 import { soundFx } from '../lib/soundFx';
@@ -248,8 +249,12 @@ export const LessonPlayerPage: React.FC = () => {
 
   const isLessonApproved = (id: string) => {
     const p = progressByLesson.get(id);
-    return Boolean(p && p.completed && p.score >= passingPercent);
+    if (p && p.completed && p.score >= passingPercent) return true;
+    const practiceDone = getPracticeCompletion(user?.id, id);
+    return Boolean(practiceDone?.completed);
   };
+
+  const currentPracticeCompletion = getPracticeCompletion(user?.id, lesson.id);
 
   const completedCount = course.lessons.filter((l) => isLessonApproved(l.id)).length;
   const coursePct = Math.round((completedCount / Math.max(1, course.lessons.length)) * 100);
@@ -264,6 +269,24 @@ export const LessonPlayerPage: React.FC = () => {
 
   const labType = resolveLabType(lesson);
   const hasInteractiveLab = Boolean(labType);
+
+  // Mostrar el botón "Hacerlo Real en el IDE" SOLO cuando la lección requiere IDE
+  // (microcontroladores ESP32/ESP8266/Arduino/STM32/PIC o circuitos electrónicos activos)
+  const lessonRequiresIde = (() => {
+    if (typeof lesson.requiresIde === 'boolean') return lesson.requiresIde;
+    const conceptualOnlyCourses = new Set(['fabricacion-3d-materiales', 'academia-docentes']);
+    if (conceptualOnlyCourses.has(course.id)) return false;
+    const conceptualOnlyLessons = new Set(['eb-2', 'f3d-1', 'f3d-2', 'doc-1', 'doc-2']);
+    if (conceptualOnlyLessons.has(lesson.id)) return false;
+    if (lesson.labTool?.blockMission) return true;
+    if (lesson.wokwiUrl || lesson.simulideUrl) return true;
+    const toolUrl = lesson.labTool?.url || '';
+    if (/^\/(blocks|code|simulator|schematics|hardware)\b/i.test(toolUrl)) return true;
+    const haystack = `${lesson.title} ${lesson.summary}`.toLowerCase();
+    return /(esp32|esp8266|arduino|stm32|pic16|microcontrolador|bloques|c[oó]digo|firmware|circuito|led|divisor de voltaje|mult[ií]metro|diodo|transistor|rel[eé]|pwm|osciloscopio|sensor|motor|puente h|servo|ultras[oó]nico|oled|adc|uart|i2c|buzzer|rgb|matriz|mqtt|ble|websocket|pid|ecg|emg|imu|lazo cerrado|notch|riego|hist[eé]resis|dom[oó]tica|telemetr[ií]a|pr[oó]tesis|cinem[aá]tica)/.test(
+      haystack,
+    );
+  })();
   const autoTier = resolvePedagogyTier(
     studentProfile?.age,
     studentProfile?.schoolYear,
@@ -864,7 +887,7 @@ export const LessonPlayerPage: React.FC = () => {
                           value="quiz"
                           icon={<QuizRoundedIcon />}
                           iconPosition="start"
-                          label={`${hasInteractiveLab ? '3' : '2'}. Haciendo (Reto + IDE · ${lesson.questions.length} preg.)`}
+                          label={`${hasInteractiveLab ? '3' : '2'}. Haciendo (${lessonRequiresIde ? 'Reto + IDE' : 'Reto'} · ${lesson.questions.length} preg.)`}
                         />
                       </Tabs>
                     </Paper>
@@ -878,15 +901,17 @@ export const LessonPlayerPage: React.FC = () => {
                       ← Paso 1 · Aprendiendo
                     </Button>
                     <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
-                      <Button
-                        variant="outlined"
-                        color="success"
-                        startIcon={<RocketLaunchRoundedIcon />}
-                        disabled={openingIde}
-                        onClick={handleOpenInIde}
-                      >
-                        {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
-                      </Button>
+                      {lessonRequiresIde && (
+                        <Button
+                          variant="outlined"
+                          color="success"
+                          startIcon={<RocketLaunchRoundedIcon />}
+                          disabled={openingIde}
+                          onClick={handleOpenInIde}
+                        >
+                          {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
+                        </Button>
+                      )}
                       <Button
                         variant="contained"
                         color="secondary"
@@ -991,14 +1016,25 @@ export const LessonPlayerPage: React.FC = () => {
                               : 'Práctica de Laboratorio Recomendada'}
                           </Typography>
                         </Box>
-                        {lesson.labTool.blockMission && (
-                          <Chip
-                            size="small"
-                            color="primary"
-                            label="Verificador Automático ERC + Bloques"
-                            sx={{ fontWeight: 700 }}
-                          />
-                        )}
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                          {currentPracticeCompletion?.completed && (
+                            <Chip
+                              size="small"
+                              color="success"
+                              icon={<CheckCircleRoundedIcon />}
+                              label="Práctica Completada Correctamente"
+                              sx={{ fontWeight: 800 }}
+                            />
+                          )}
+                          {lesson.labTool.blockMission && (
+                            <Chip
+                              size="small"
+                              color="primary"
+                              label="Verificador Automático ERC + Bloques"
+                              sx={{ fontWeight: 700 }}
+                            />
+                          )}
+                        </Box>
                       </Box>
 
                       <Typography variant="body2" color="text.secondary">
@@ -1048,27 +1084,40 @@ export const LessonPlayerPage: React.FC = () => {
                         </Button>
                       ) : (
                         <Button
-                          variant={lesson.labTool.blockMission ? 'contained' : 'outlined'}
-                          color="primary"
-                          onClick={() => navigate(lesson.labTool!.url)}
+                          variant={lesson.labTool.blockMission || currentPracticeCompletion?.completed ? 'contained' : 'outlined'}
+                          color={currentPracticeCompletion?.completed ? 'success' : 'primary'}
+                          onClick={() => {
+                            const rawUrl = lesson.labTool!.url;
+                            if (rawUrl === '/schematics' || rawUrl === '/simulator') {
+                              navigate(
+                                `/simulator?lessonId=${encodeURIComponent(lesson.id)}&courseId=${encodeURIComponent(course.id)}&mode=practice`,
+                              );
+                            } else {
+                              navigate(rawUrl);
+                            }
+                          }}
                           sx={{ alignSelf: 'flex-start', fontWeight: 800 }}
                         >
-                          {lesson.labTool.name}
+                          {currentPracticeCompletion?.completed
+                            ? `✅ Revisar Práctica · ${lesson.labTool.name}`
+                            : lesson.labTool.name}
                         </Button>
                       )}
                     </Paper>
                   )}
 
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
-                    <Button
-                      variant="outlined"
-                      color="success"
-                      startIcon={<RocketLaunchRoundedIcon />}
-                      disabled={openingIde}
-                      onClick={handleOpenInIde}
-                    >
-                      {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
-                    </Button>
+                  <Box sx={{ display: 'flex', justifyContent: lessonRequiresIde ? 'space-between' : 'flex-end', flexWrap: 'wrap', gap: 1.5 }}>
+                    {lessonRequiresIde && (
+                      <Button
+                        variant="outlined"
+                        color="success"
+                        startIcon={<RocketLaunchRoundedIcon />}
+                        disabled={openingIde}
+                        onClick={handleOpenInIde}
+                      >
+                        {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
+                      </Button>
+                    )}
                     {hasInteractiveLab ? (
                       <Button
                         variant="contained"
@@ -1269,16 +1318,18 @@ export const LessonPlayerPage: React.FC = () => {
                   )}
 
                   <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', justifyContent: 'center', mt: 1 }}>
-                    <Button
-                      variant="contained"
-                      color="success"
-                      size="large"
-                      startIcon={<RocketLaunchRoundedIcon />}
-                      disabled={openingIde}
-                      onClick={handleOpenInIde}
-                    >
-                      {openingIde ? 'Creando Proyecto...' : tierMeta.ideButtonLabel}
-                    </Button>
+                    {lessonRequiresIde && (
+                      <Button
+                        variant="contained"
+                        color="success"
+                        size="large"
+                        startIcon={<RocketLaunchRoundedIcon />}
+                        disabled={openingIde}
+                        onClick={handleOpenInIde}
+                      >
+                        {openingIde ? 'Creando Proyecto...' : tierMeta.ideButtonLabel}
+                      </Button>
+                    )}
                     {lessonPassed && nextLesson ? (
                       <Button
                         variant="contained"

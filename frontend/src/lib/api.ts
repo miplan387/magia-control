@@ -80,6 +80,7 @@ export interface CourseLesson {
   durationMin: number;
   xpReward: number;
   isPremium?: boolean;
+  requiresIde?: boolean;
   labType?: string;
   videoUrl?: string | null;
   videoDuration?: string | null;

@@ -63,6 +63,7 @@ import { AcademicCalendarPanel } from '../components/AcademicCalendarPanel';
 import { useAuth } from '../context/AuthContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { academyApi } from '../lib/api';
+import { getPracticeCompletion } from '../lib/lessonPracticeCatalog';
 import type {
   AcademicCalendarConfigItem,
   CourseDefinition,
@@ -227,7 +228,9 @@ export const CoursesHubPage: React.FC = () => {
 
   const isLessonApproved = (courseId: string, lessonId: string) => {
     const p = progressByKey.get(`${courseId}:${lessonId}`);
-    return Boolean(p && p.completed && p.score >= passingPercent);
+    if (p && p.completed && p.score >= passingPercent) return true;
+    const practiceDone = getPracticeCompletion(user?.id, lessonId);
+    return Boolean(practiceDone?.completed);
   };
 
   const handleOpenLesson = (courseId: string, lessonId: string) => {

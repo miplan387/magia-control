@@ -51,6 +51,201 @@ const ALLOWED_HARDWARE_CATEGORIES = new Set([
   'SIGNAL_ADAPTATION',
 ]);
 
+const ALLOWED_COMPONENT_LIBRARY_CATEGORIES = new Set([
+  'MCU',
+  'PASSIVES',
+  'SEMICONDUCTORS',
+  'DIGITAL_IC',
+  'SWITCHES',
+  'DISPLAYS',
+  'INSTRUMENTS',
+  'SENSORS',
+  'MOTORS',
+  'POWER',
+]);
+
+const ALLOWED_COMPONENT_PIN_SIDES = new Set(['left', 'right', 'top', 'bottom']);
+const ALLOWED_COMPONENT_PIN_TYPES = new Set(['power', 'gnd', 'digital', 'analog', 'signal', 'probe']);
+const ALLOWED_COMPONENT_SYMBOL_TYPES = new Set([
+  'mcu',
+  'resistor',
+  'potentiometer',
+  'capacitor',
+  'inductor',
+  'battery',
+  'dc_source',
+  'gnd',
+  'diode',
+  'zener',
+  'npn',
+  'mosfet',
+  'opamp',
+  'gate_and',
+  'gate_or',
+  'gate_not',
+  'gate_nand',
+  'gate_nor',
+  'gate_xor',
+  'ic_dip',
+  'ic_555',
+  'button',
+  'switch_spdt',
+  'dip_switch',
+  'connector',
+  'led',
+  'led_rgb',
+  'seven_seg',
+  'lcd_16x2',
+  'glcd',
+  'oled',
+  'multimeter_digital',
+  'multimeter_analog',
+  'oscilloscope_digital',
+  'oscilloscope_analog',
+  'spectrum_analyzer',
+  'signal_generator',
+  'logic_probe',
+  'logic_analyzer',
+  'generic',
+]);
+
+function sanitizeCustomComponentLibrariesJson(rawStr: string): string {
+  if (rawStr.length > 256 * 1024) {
+    throw new BadRequestException(
+      'ide.customComponentLibraries supera el tamaño máximo permitido (256 KB).',
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawStr);
+  } catch {
+    throw new BadRequestException('ide.customComponentLibraries contiene JSON inválido.');
+  }
+  if (!Array.isArray(parsed)) {
+    throw new BadRequestException('ide.customComponentLibraries debe ser un arreglo JSON.');
+  }
+  if (parsed.length > 150) {
+    throw new BadRequestException(
+      'Se permite un máximo de 150 componentes electrónicos personalizados en la librería.',
+    );
+  }
+
+  const sanitized = parsed
+    .map((entry, idx) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const obj = entry as Record<string, unknown>;
+      const name = sanitizePlainText(obj.name, 90);
+      if (!name) return null;
+
+      const rawCategory = String(obj.category || 'PASSIVES').toUpperCase().trim();
+      const category = ALLOWED_COMPONENT_LIBRARY_CATEGORIES.has(rawCategory)
+        ? rawCategory
+        : 'PASSIVES';
+
+      const idBase = sanitizePlainText(
+        obj.id || `lib_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${idx}`,
+        64,
+      ).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+      const rawSymbol = String(obj.symbolType || 'generic').toLowerCase().trim();
+      const symbolType = ALLOWED_COMPONENT_SYMBOL_TYPES.has(rawSymbol) ? rawSymbol : 'generic';
+
+      const rawColor = String(obj.accentColor || '').trim();
+      const accentColor = /^#[0-9A-Fa-f]{6}$/.test(rawColor) ? rawColor : '#00F5D4';
+
+      const widthNum = Math.round(Number(obj.width));
+      const heightNum = Math.round(Number(obj.height));
+      const width = Number.isFinite(widthNum) ? Math.max(60, Math.min(280, widthNum)) : 120;
+      const height = Number.isFinite(heightNum) ? Math.max(44, Math.min(240, heightNum)) : 72;
+
+      const rawPins = Array.isArray(obj.pins) ? obj.pins.slice(0, 40) : [];
+      const pins = rawPins
+        .map((pinItem, pIdx) => {
+          if (typeof pinItem === 'string') {
+            const lbl = sanitizePlainText(pinItem, 20);
+            if (!lbl) return null;
+            return {
+              id: `p${pIdx + 1}`,
+              label: lbl,
+              side: pIdx % 2 === 0 ? 'left' : 'right',
+              type: /^(vcc|3v3|5v|vin|\+)$/i.test(lbl)
+                ? 'power'
+                : /^(gnd|vss|-)$/i.test(lbl)
+                  ? 'gnd'
+                  : 'signal',
+            };
+          }
+          if (!pinItem || typeof pinItem !== 'object') return null;
+          const p = pinItem as Record<string, unknown>;
+          const label = sanitizePlainText(p.label || p.id || `P${pIdx + 1}`, 20);
+          if (!label) return null;
+          const id =
+            sanitizePlainText(p.id || `p${pIdx + 1}`, 24).replace(/[^a-zA-Z0-9_-]/g, '_') ||
+            `p${pIdx + 1}`;
+          const sideRaw = String(p.side || (pIdx % 2 === 0 ? 'left' : 'right')).toLowerCase();
+          const side = ALLOWED_COMPONENT_PIN_SIDES.has(sideRaw) ? sideRaw : 'left';
+          const typeRaw = String(p.type || 'signal').toLowerCase();
+          const type = ALLOWED_COMPONENT_PIN_TYPES.has(typeRaw) ? typeRaw : 'signal';
+          return { id, label, side, type };
+        })
+        .filter(Boolean);
+
+      const defaultParams: Record<string, string | number | boolean> = {};
+      if (obj.defaultParams && typeof obj.defaultParams === 'object' && !Array.isArray(obj.defaultParams)) {
+        const entries = Object.entries(obj.defaultParams as Record<string, unknown>).slice(0, 12);
+        for (const [k, v] of entries) {
+          const cleanKey = sanitizePlainText(k, 32).replace(/[^a-zA-Z0-9_]/g, '_');
+          if (!cleanKey) continue;
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            defaultParams[cleanKey] = v;
+          } else if (typeof v === 'boolean') {
+            defaultParams[cleanKey] = v;
+          } else {
+            defaultParams[cleanKey] = sanitizePlainText(v, 64);
+          }
+        }
+      }
+
+      const rawDatasheetUrl = String(obj.datasheetUrl ?? '').trim();
+      let datasheetUrl: string | undefined;
+      if (rawDatasheetUrl) {
+        const validated = validateSafeHttpsUrl(rawDatasheetUrl);
+        if (!validated) {
+          throw new BadRequestException(
+            `La URL de datasheet del componente "${name}" debe ser una dirección HTTPS pública válida (https://...).`,
+          );
+        }
+        datasheetUrl = validated;
+      }
+
+      return {
+        id: idBase || `custom_comp_${idx}`,
+        name,
+        shortLabel: sanitizePlainText(obj.shortLabel || name, 28),
+        category,
+        libraryName: sanitizePlainText(obj.libraryName || 'Librería Personalizada', 60),
+        symbolType,
+        description: sanitizePlainText(obj.description || '', 260),
+        width,
+        height,
+        accentColor,
+        pins:
+          pins.length > 0
+            ? pins
+            : [
+                { id: 'p1', label: 'IN', side: 'left', type: 'signal' },
+                { id: 'p2', label: 'OUT', side: 'right', type: 'signal' },
+              ],
+        defaultParams,
+        ...(datasheetUrl ? { datasheetUrl } : {}),
+        isCustom: true,
+      };
+    })
+    .filter(Boolean);
+
+  return JSON.stringify(sanitized);
+}
+
 function sanitizePlainText(input: unknown, maxLen = 220): string {
   return String(input ?? '')
     .replace(/<[^>]*>/g, '')
@@ -398,6 +593,9 @@ export class SystemSettingsService implements OnModuleInit {
       const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
       if (key === 'ide.customHardwareModules') {
         return sanitizeCustomHardwareModulesJson(str);
+      }
+      if (key === 'ide.customComponentLibraries') {
+        return sanitizeCustomComponentLibrariesJson(str);
       }
       try {
         JSON.parse(str);

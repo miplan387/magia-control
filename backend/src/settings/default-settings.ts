@@ -139,6 +139,16 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingSeed[] = [
     value: '[]',
     isPublic: true,
   },
+  {
+    key: 'ide.customComponentLibraries',
+    category: 'ACADEMY',
+    label: 'Librerías Personalizadas de Componentes Electrónicos (Simulador JSON)',
+    description:
+      'Catálogo JSON extensible por el administrador para añadir componentes electrónicos, circuitos integrados e instrumentos personalizados al Simulador y Esquemáticos sin modificar código fuente.',
+    valueType: 'JSON',
+    value: '[]',
+    isPublic: true,
+  },
 
   // AI · Asistente MagIA
   {

@@ -1,0 +1,66 @@
+OK. Todavia faltan detalles y comprobaciones fisicas, para poner en Produccion la Plataforma "Magia-Control" pero lo bueno es que estamos avanzando. Observa que en la Parte de "Cursos" y a partir de la leccion 9 (Introducción a Microcontroladores..) necesitamos añadir el tutorial respectivo de como utilizar el Editor de Bloques y añadir varias practicas con el Editor de Bloques para que el alumno aprenda a programar con esta herramienta, guiandolo paso a paso. Que Opinas y que recomiendas?
+
+OK. He detectado ciertos detalles que debemos reparar:
+-En el Panel "Conectar Hardware Real" se debe cambiar la Posicion del Boton "Cargar Código" a la derecha del Boton "Compilar/Verificar".
+-Cmbiar el Color del Bonton "Cargar Codigo". Por otro lado existe la posibilidad de Añadir un boton al panel "Conectar Hardware Real" que pueda leer las caracteristicas de las placas que se conecten al puerto USB para mostrar el estatus de las memorias y demas registros?.
+
+Ok. Ya reinicie el modulo desconectando el cable USB y detuvo los mensaje sy saltos de Fatal Exeptioins del panel del Monitor, pero deberia aparecer un mensaje de alerta que avise al usuario de estas y cualquier otras condiciones. Este aviso de Alertas deberian aparecer en color amarillo en la parte inferior del Panel Monitor/Terminal con el titulo de "ALERTAS:". 
+
+
+Ok. Excelente. Estamos Avanzando. Ahora necesitamos añadir mas herramientas de bloques, dependiendo del modulo seleccionado, como bloques para las comunicaciones BlueTooth, Wifi, funciones especiales como Interrupciones, Timers/Contadores, ADC, PWM y todas las opciones que se dispongan, segun el modelo del modulo ESP826 o ESP32 seleccionado. Que opinas y como podemos agregar y complementar el Editor de Bloques, parecido a la palataforma "micro:bit" la cual puedes analizar como funciona.
+
+Ok. Excelente, comprobé  que ha añadido las herramientas faltantes en el "Editor de Bloques". Ahora debemos Agregar un nuevo Boton llamado "Editor de Codigo", en el panel Izquierdo y debajo del Boton "Editor de Bloques" para que el usuario pueda escribir el codigo en el lenguaje que desee (Arduino, C / C++ (ESP-IDF),  microPython) en un Editor de Texto con todas las funcionalidades y su menú. Y conservando el mismo flujo de trabajo y las herramientas de complicion y carga del codigo que en el Editor de Bloques. Explicame como podemos hacerlo eficiente y optimo?  
+
+El Agente lo hizo muy bien. Ahora observa que cuando pase al modo de Editor de Bloques, los valores de tiempo, tanto de los Bloques (300ms) como de ¿l editor de bloques a su lado, que es de solo lectura, no estan sincronizados. Porque ocurre esto?. deberiamos añadir un boton de sincronizacion?. Ahora cuando paso al modo de conectar Hardware, la verda no se si el codigo a cargar en la placa corresponde al codigo generado por el editor de Bloques o el codigo generado por el Editor de Codigo. Como solucionamos esta situacion de no saber la procedencia del codigo que se va a cargar en la placa?
+
+OK. Esta funcionando muy bien pero en el panel del Monitor/Terminar aparecen caracteres especiales y no logre solucionarlo cambiando la velocidad serial. porque ocurre esto y pasemos un promt al agente para que lo solucione.
+
+Ok. Listo. El Agente solucionó el proiblema de la terminal. Ahora es necesario modicar ciertos detalles:
+-En la seccion de cursos, quitar el boton "Hacerlo Real en el IDE" cuando la leccion NO amerite trabajar con microcontroladores o modulos ESP32.
+-En el Editor de Esquematicos hay que agregar librerias de componentes analogicos, digitales (TTL,CMOS, Amp Operacionales), micros PIC, AVR, STM32-bluepill, conectores, baterias, interruptores, pulsadores, LEds de todo tipo, display Anodo comun, catodo comun, pantallas de caracteres, graficas y Oleds, con un menu para la busqueda de componentes por categorias e instrumentos virtuales como tester analogico, digital, osciloscopio analogico y digital, analizador de espectro, generador de señales, punta logica y analizador logico, para que los usuarios puedan crear sus esquematicos y simularlos en el panel del simulador. Para tal fin creo que seria buena idea fusionar  los Esquematicos con el simulador y unificarlo como Simulador para que dicho simulador sea una mezcla parecida entre Fritzing y Wokwi pero que permita añadir componentes discretos tanto a los esquematicos y poder simularlo. Que opinas y que recomiendas para esta herramienta? 
+
+Por su puesto, el administrador tiene la opcion de agregar mas librerias de componentes cuando se requiera para actualizar la plataforma.
+
+Pero antes debemos hacerle alguna modificaciones al simulador:
+-Debe tener un botones de Zoom+ y de Zoom- o con la rueda central del mouse para poder acercar o alejar el dashboard del esquematico.
+-Las ventanas emergentes de los instrumentos de medicion deben tener propiedades para moverlos a cualquier parte de la pantalla y para cambiar el tamaño de la ventana.    
+-Cuando presione el boton de "Practicar en Editor de Esquematicos" redireccione al panel de "Simulador y Esquematicos" con un dashboard limpio para que el usuario cree su diseño esquematico desde cero pero asistido por dicha leccion y con la posibilidad de Autoguardado para que la leccion reconozca si hizo la practica de una manera correcta o no.
+
+Ahora debemos modificar algunos aspectos esteticos del Dashboard el "Simulador y Esquematicos" para que se vea profesional y muy bien organizado
+-Ampliar la ventana del Lienzo.
+-Colocar el boton de Play/Pausar al lado izquierdo del menu de "Color cables:" del lienzo.
+-Reorganizar el menu de "Color Cables:", boton "Quitar" de "componente o cable seleccionado" junto con el Boton de "Play/Pusar" que deberia estar agregando de prmero a la izquierda del menu del lienzo.
+-El Boton de "Limpiar Lienzo" del menu principal deberia estar en el menu del lienzo tambien.
+-Añadir al Menu del Lienzo un boton que diga "Guardar" para que el usuario coloque un nombre a la práctica sino viene redireccionado desde las lecciones del curso.
+ 
+Ok. Vamos bien pero hay que mejorar algunos aspectos:
+-Permitir mover o arrastrar el componente seleccionado en cualquier posicion del lienzo.
+-Permitir seleccionar uno o un conjunto de componentes y elementos, con el mouse, para copiar, pegar o eliminar del lienzo.
+-Añadir al menu del lienzo los botones de "Deshacer" y "Rehacer".
+-Pidele al agente que analice, revise y modifique si es necesario la manera de como se trabaja mas eficiente para el diseño de circuitos en el lienzo y las herramientas, propiedades y acciones que debe tener un lienzo o editor de esquematicos y de simulacion para mejorar su funcionamiento de una manera facil, eficiente, adictiva, para esto debe realizar una investigacion sobre como funciona un sofware de diseño y simualdor electronico profesional para añadir todos los elementos y detalles necesarios.
+-Y que realice pruebas sobre el liezio y modifique si surge algun error. 
+
+Ok.Detecte varios errores en el lienzo:
+-Cuando el usuario presione el Boton de Simulador y esquematicos debe limpiarse automatico el Lienzo para empezar de cero.
+-Hay que agregar un boton de "Abrir Esquema" para poder cargar ejemplos de circuitos analogicos, circuitos digitales, con pic, avr, 8051, stm32 bluepill, ESP8266, Esp32, etc., para queel usuario tenga referencias de como hacerlos y poder empezar desde esos ejemplos.
+-No pude conectarme a un mismo punto del cable, es decir necesitamos agregar nodos o hacerlo automatico al tratar de conectarnoa a cualquier punto del circuito con el mouse, poe ejemplo, trate de conectar el tester en paralelo a la bateria para medir su voltaje y no pude.
+-Dile al agente que realice todas los TEST de cada funcion del lienzo para que compruebe que este funcionando correctamente.
+
+-He revisado el simulador y estoy sorprendido porque ya es un herramienta funcional y confiable pero se que podemos hacer de esto una herramienta mas mucho eficiente y profesional. Aqui lo importante es que el simulador sea realmente rápido y que tenga un boton que diga "Esquematico" para que covierta el circuito de simulacion en un circuito esquematico tipo Kicad o similar y añadir un boton de exportacion, en el menu del Lienzo a Kicad para que el usuario pueda diseñar la placa PCB. Prepara un promt detallado para que el agente pueda crear el lienzo del esquematico tipo Kicad, que debe aparecer como una ventana emergente con las misma propiedades de las demas ventanas ( que se Autoexpandible y que se pueda mover, etc). Asegurate de que el agente realice todo tipo de pruebas para detectar fallas o errores que el mismo pueda solucionar- Que opinas?. Como podemos mejorar esta herramienta?
+
+Por lo visto el Agente tiene la capacidad de crear y hacer cualquier modificacion pero hay que darle las instrucciones precisas para que haga bien el trabajo. Creo ue deberiamos decirle al agente que realice una auditoria detallada de Magia control sobre el funcionamiento actual para que podamos analizar esos datos y luego poder crear un plan por fases para que agente corrija y añada todas caracteristica y funcionalidades que deberia tener segun las reglas de diseño y optimizacion de la plataforma. Por ejemplo:
+-Optimizar el codigo con lenguajes como Rust y otros actuales para que tanto las simulaciones como el diseño de esquematicos sean mas rápidos para el usuario.
+-Permitir al usuario registrado crear componentes personalizados utilizando una caja de herramientas y propiedades para tal fin.
+-Permitir al usuario cargar librerias externas de componentes.
+-Añadir la opcion en el menu de crear un placa PCB, de un manera fácil, con su menu de herramientas y utilidades y que pueda generar y exportar los archivos gerber.
+-Añadir la opcion en el menu de Vistas en 3D de la placa PCB, que el usuario pueda rotarla a su gusto.
+-Añadir la opcion de crear placas perforadas comerciales con vistas en 3d, para que usuario pueda montar los circuitos que diseñe y soldarlas por debajo con puentes de alambre esmaltado porque este tipo de placas perforadas que es una forma rápida de prototipados, entonces este modulo le indica al usuario como debe hacer las conexiones llevando un orde e indicando que pin a pin debe soldar para hacer las uniones, Sería de gran utilidad esta herramienta para prototipos rapidos.
+
+Otros detalles:
+-Es importante comprobar que el usuario pueda estirar cualquier cable seleccionado con el mouse, del esquematico tanto en vertical como horizontal y que se pueda editar tanto la referencia como el nombre de las etiquedas de cada componente, porque aún no lo ha podido resolver.
+-Que agregue un boton al menu del lienzo llamado "Sincronizar" para que tanto el diseño esquematico como el diseño del simulador se sincronicen ambos.
+
+
+
+ 
+

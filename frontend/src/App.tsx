@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { Box, CircularProgress, Typography } from '@mui/material';
 import { ThemeContextProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -43,9 +43,6 @@ const BlocksEditorPage = lazy(() =>
 const CodeEditorPage = lazy(() =>
   import('./pages/CodeEditorPage').then((m) => ({ default: m.CodeEditorPage })),
 );
-const SchematicsEditorPage = lazy(() =>
-  import('./pages/SchematicsEditorPage').then((m) => ({ default: m.SchematicsEditorPage })),
-);
 const SimulatorPage = lazy(() =>
   import('./pages/SimulatorPage').then((m) => ({ default: m.SimulatorPage })),
 );
@@ -81,6 +78,15 @@ const PageLoader: React.FC = () => (
     </Typography>
   </Box>
 );
+
+const SchematicsRedirect: React.FC = () => {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  if (!next.get('mode')) {
+    next.set('mode', 'schematic');
+  }
+  return <Navigate to={`/simulator?${next.toString()}`} replace />;
+};
 
 const PublicOnlyRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
@@ -162,7 +168,7 @@ export const App: React.FC = () => {
                 path="/schematics"
                 element={
                   <ProtectedRoute>
-                    <SchematicsEditorPage />
+                    <SchematicsRedirect />
                   </ProtectedRoute>
                 }
               />

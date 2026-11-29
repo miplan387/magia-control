@@ -24,7 +24,6 @@ import HomeRoundedIcon from '@mui/icons-material/HomeRounded';
 import FolderCopyRoundedIcon from '@mui/icons-material/FolderCopyRounded';
 import ExtensionRoundedIcon from '@mui/icons-material/ExtensionRounded';
 import CodeRoundedIcon from '@mui/icons-material/CodeRounded';
-import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewInArRoundedIcon from '@mui/icons-material/ViewInArRounded';
 import UsbRoundedIcon from '@mui/icons-material/UsbRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
@@ -84,8 +83,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     { label: 'Mis Proyectos', path: '/projects', icon: <FolderCopyRoundedIcon /> },
     { label: 'Editor de Bloques', path: '/blocks', icon: <ExtensionRoundedIcon /> },
     { label: 'Editor de Código', path: '/code', icon: <CodeRoundedIcon /> },
-    { label: 'Esquemáticos', path: '/schematics', icon: <AccountTreeRoundedIcon /> },
-    { label: 'Simulador', path: '/simulator', icon: <ViewInArRoundedIcon /> },
+    { label: 'Simulador y Esquemáticos', path: '/simulator', icon: <ViewInArRoundedIcon /> },
     { label: 'Conectar Hardware', path: '/hardware', icon: <UsbRoundedIcon /> },
     {
       label: 'Chat IA',
