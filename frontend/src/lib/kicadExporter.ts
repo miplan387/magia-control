@@ -3275,3 +3275,41 @@ export function setMcuLogicVoltage(
       : c,
   );
 }
+
+/**
+ * Resuelve el voltaje lógico estricto (`3.3 V` o `5 V`) de un MCU o módulo digital
+ * y calcula el voltaje exacto en salidas digitales `HIGH` (`3.30 V` o `5.00 V`) y pines `VCC/3V3/5V`.
+ */
+export function resolveStrictLogicVoltage(
+  comp: PlacedComponent,
+  def: ElectronicComponentDef | undefined,
+): McuLogicVoltage {
+  const rawV = Number(comp.params.voltageV ?? def?.defaultParams.voltageV ?? 3.3);
+  return Math.abs(rawV - 5) < Math.abs(rawV - 3.3) ? 5 : 3.3;
+}
+
+export function computeMcuDigitalOutputVoltage(
+  comp: PlacedComponent,
+  def: ElectronicComponentDef | undefined,
+  isHigh: boolean,
+  running = true,
+  pwmDuty01 = 1,
+): number {
+  if (!running || !isHigh) return 0;
+  const logicV = resolveStrictLogicVoltage(comp, def);
+  const clampedDuty = Math.max(0, Math.min(1, pwmDuty01));
+  return Number((logicV * clampedDuty).toFixed(2));
+}
+
+export function computeMcuPowerPinVoltage(
+  comp: PlacedComponent,
+  def: ElectronicComponentDef | undefined,
+  pinLabel: string,
+  running = true,
+): number {
+  if (!running) return 0;
+  const logicV = resolveStrictLogicVoltage(comp, def);
+  if (/vin/i.test(pinLabel)) return 5.0;
+  if (/5v/i.test(pinLabel)) return comp.params.voltageV !== undefined ? logicV : 5.0;
+  return logicV;
+}

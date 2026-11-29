@@ -108,6 +108,8 @@ import {
   applyWireMidOffset,
   applyWireWaypoints,
   buildKiCadSchematicModel,
+  computeMcuDigitalOutputVoltage,
+  computeMcuPowerPinVoltage,
   computePasteOffsetForTarget,
   computeWire2DHandles,
   consumeMcuUartRxBuffer,
@@ -132,6 +134,7 @@ import {
   reanchorOrthogonalWaypoints,
   resetComponentLabelOffsets,
   resolveCanvasToolbarConfig,
+  resolveStrictLogicVoltage,
   routeOrthogonalNet,
   runKiCadErc,
   saveKiCadTitleBlock,
@@ -865,22 +868,14 @@ function evaluateHybridCircuit(
       setStrong(`${c.instanceId}:GND`, 0);
       setStrong(`${c.instanceId}:VOUT`, running ? v : 0);
     } else if (def.symbolType === 'mcu') {
-      const rawLogicV = Number(c.params.voltageV ?? def.defaultParams.voltageV ?? 3.3);
-      const logicV: 3.3 | 5 = Math.abs(rawLogicV - 5) < Math.abs(rawLogicV - 3.3) ? 5 : 3.3;
-      const hasExplicitLogicV = c.params.voltageV !== undefined;
+      const logicV = resolveStrictLogicVoltage(c, def);
       for (const p of def.pins) {
         const key = `${c.instanceId}:${p.id}`;
         if (p.type === 'gnd') {
           setStrong(key, 0);
         } else if (p.type === 'power') {
-          const pv = /vin/i.test(p.label)
-            ? 5.0
-            : /5v/i.test(p.label)
-              ? hasExplicitLogicV
-                ? logicV
-                : 5.0
-              : logicV;
-          setStrong(key, running ? pv : 0);
+          const pv = computeMcuPowerPinVoltage(c, def, p.label, running);
+          setStrong(key, pv);
         } else {
           // Emparejar con LED integrado o salidas digitales/PWM del firmware
           const isLedPin = /LED|D4|D13|PC13|D2/i.test(p.label);
@@ -888,7 +883,7 @@ function evaluateHybridCircuit(
           const matchedState = mcuPinStates[p.id] || (pinNum ? mcuPinStates[pinNum] : undefined);
           if (matchedState) {
             const duty = matchedState.pwm / 255;
-            const v = running ? logicV * duty : 0;
+            const v = computeMcuDigitalOutputVoltage(c, def, matchedState.high || matchedState.pwm > 0, running, duty);
             const sig: WaveformSignal | undefined =
               running && matchedState.pwm > 0 && matchedState.pwm < 255
                 ? {
@@ -901,7 +896,7 @@ function evaluateHybridCircuit(
                 : undefined;
             setStrong(key, v, sig);
           } else if (isLedPin) {
-            const v = running && mcuBuiltinLedOn ? logicV : 0;
+            const v = computeMcuDigitalOutputVoltage(c, def, mcuBuiltinLedOn, running, 1);
             setStrong(key, v, running ? { waveform: 'square', freqHz: 1, vpp: logicV, offsetV: logicV / 2, dutyPct: 50 } : undefined);
           }
         }
@@ -4056,9 +4051,14 @@ export const SimulatorPage: React.FC = () => {
   const executeSingleOp = useCallback(
     (op: SimOp): number => {
       switch (op.kind) {
-        case 'serial_begin':
-          appendSerial(`[Serial ${op.baud} bps] Puerto inicializado en ${boardProfile.shortName}`);
+        case 'serial_begin': {
+          const parsedBaud = Number(op.baud);
+          if (SERIAL_BAUD_RATES.includes(parsedBaud as SerialBaudRate)) {
+            setSerialBaudRate(parsedBaud as SerialBaudRate);
+          }
+          appendSerial(`[Serial ${op.baud} bps] Puerto inicializado en ${boardProfile.shortName}`, 'sys');
           return 25;
+        }
         case 'serial_print':
           appendSerial(op.text);
           return 25;
@@ -9090,7 +9090,7 @@ export const SimulatorPage: React.FC = () => {
                       }}
                       sx={{ ml: 'auto', fontSize: '0.65rem', minWidth: 0, px: 0.6, py: 0.15, textTransform: 'none', color: '#38BDF8' }}
                     >
-                      ↺ Centrar
+                      ↺ Centrar Etiquetas
                     </Button>
                   </Box>
 

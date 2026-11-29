@@ -24,6 +24,8 @@ import {
   auditKiCadWireGeometry,
   buildKiCadSchematicModel,
   clampFloatingWindowRect,
+  computeMcuDigitalOutputVoltage,
+  computeMcuPowerPinVoltage,
   computePasteOffsetForTarget,
   computeWire2DHandles,
   consumeMcuUartRxBuffer,
@@ -2029,14 +2031,22 @@ export function runAllKiCadSchematicTests(): { passed: number; total: number; de
           { instanceId: 'r1', defId: 'passive_resistor', label: 'R1', x: 360, y: 180, rotation: 0, params: { resistanceOhm: 330 } },
         ];
 
-        // Cambiar MCU a 5 V
+        // Cambiar MCU a 5 V y verificar impacto directo en salidas digitales HIGH (5.00 V) y pines VCC/3V3/5V
         comps = setMcuLogicVoltage(comps, 'u1', 5);
         assertEqual(comps[0].params.voltageV, 5, 'Voltaje lógico de U1 actualizado estrictamente a 5 V');
+        assertEqual(computeMcuDigitalOutputVoltage(comps[0], mcuDef, true, true), 5, 'Salida digital HIGH emite 5.00 V');
+        assertEqual(computeMcuDigitalOutputVoltage(comps[0], mcuDef, false, true), 0, 'Salida digital LOW emite 0.00 V');
+        assertEqual(computeMcuPowerPinVoltage(comps[0], mcuDef, 'VCC', true), 5, 'Pin VCC emite 5.00 V');
+        assertEqual(computeMcuPowerPinVoltage(comps[0], mcuDef, '5V', true), 5, 'Pin 5V emite 5.00 V');
         assertEqual(comps[1].params.resistanceOhm, 330, 'Resistencia vecina intacta');
 
-        // Volver MCU a 3.3 V
+        // Volver MCU a 3.3 V y verificar impacto directo en salidas digitales HIGH (3.30 V) y pines VCC/3V3/5V
         comps = setMcuLogicVoltage(comps, 'u1', 3.3);
         assertEqual(comps[0].params.voltageV, 3.3, 'Voltaje lógico de U1 restaurado estrictamente a 3.3 V');
+        assertEqual(computeMcuDigitalOutputVoltage(comps[0], mcuDef, true, true), 3.3, 'Salida digital HIGH emite 3.30 V');
+        assertEqual(computeMcuPowerPinVoltage(comps[0], mcuDef, '3V3', true), 3.3, 'Pin 3V3 emite 3.30 V');
+        assertEqual(computeMcuPowerPinVoltage(comps[0], mcuDef, '5V', true), 3.3, 'Pin 5V sigue el nivel seleccionado 3.30 V');
+        assertEqual(computeMcuDigitalOutputVoltage(comps[0], mcuDef, true, false), 0, 'Con simulación pausada emite 0.00 V');
       },
     },
   ];
