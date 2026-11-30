@@ -1,0 +1,440 @@
+================================================================================
+AUDITORÍA TÉCNICA Y DE SEGURIDAD INTEGRAL — PLATAFORMA MAGIA-CONTROL
+Guía Maestra de Arquitectura para Transferencia Técnica / Análisis por IA Externa
+================================================================================
+Proyecto             : MagIA-Control (Plataforma EdTech Dual: Academia de Cursos
+                       Interactivos + Suite IDE/EDA de Desarrollo de Proyectos)
+Fecha de auditoría   : 30 de noviembre de 2026
+Ruta raíz analizada  : /home/xrafa387/Documentos/Mis Proyectos/Magia-Control
+Total de archivos*   : 210 archivos de proyecto (excluyendo node_modules, .git,
+                       dist, build)
+Líneas de código TS  : ~82,416 líneas TypeScript/TSX (45,323 .tsx + 37,093 .ts)
+                       + 1,794 .js + 399 .css + 357 .prisma + 118 .sql
+Estado de verificación: 41/41 pruebas frontend PASS · tsc --noEmit 0 errores ·
+                       vite build 0 errores (1,428 módulos)
+================================================================================
+
+
+1. VISIÓN GENERAL DE LA PLATAFORMA
+--------------------------------------------------------------------------------
+MagIA-Control es una plataforma web full-stack diseñada con enfoque dual:
+  A) ACADEMIA DE CURSOS DIDÁCTICOS Y GAMIFICACIÓN:
+     - Portal público y autenticado con rutas de aprendizaje (Electrónica Básica,
+       Microcontroladores, Robótica, IA, Fabricación 3D/PCB, Docentes).
+     - Lecciones con teoría estructurada, laboratorios interactivos embebidos
+       (Circuitos, Código de Colores, Serie/Paralelo, Multímetro, Transistor/Relé,
+       PWM, Creative Labs: Agro/SmartHome, ECG Biomédico, PID Dron, PID Industrial,
+       EMG Prótesis, Brazo Robótico con Visión, Juegos de Luz), quizzes, XP,
+       rachas, insignias, perfiles de estudiante, aulas/docentes (gradebook),
+       calendario escolar configurable por país (VE, CO, MX, ES, AR/CL/PE, etc.)
+       y Biblioteca de Recursos.
+  B) SUITE IDE & EDA DE DESARROLLO DE PROYECTOS DE HARDWARE:
+     - Editor de Bloques visuales (Google Blockly v12) con generación dual a
+       Arduino C++ / MicroPython y sincronización bidireccional.
+     - Editor de Código profesional (CodeMirror 6 C++/Python) + compilación
+       remota segura con `arduino-cli` (`POST /projects/compile`).
+     - Simulador Híbrido + Motor Esquemático KiCad + Editor PCB (1 y 2 Caras) +
+       Visor 3D de Pre-Producción (`Three.js`):
+         * Vista 1: Simulador eléctrico/lógico en tiempo real (60 FPS) con
+           instrumentos virtuales (Multímetro, Osciloscopio, FFT, Generador de
+           Señales, Sonda/Analizador Lógico), Consola Serial UART condicional
+           (solo con MCU) e Inspector Contextual Flotante (3.3 V / 5 V, R/C/L).
+         * Vista 2: Esquemático técnico KiCad Eeschema (exclusión de instrumentos
+           virtuales, librería Power global GND/VCC/+3.3V/+5V/+12V, ERC, BOM,
+           cajetín editable, exportación `.kicad_sch` / `.net` / `SVG` / `PNG`).
+         * Vista 3: Diseño PCB real en milímetros (`1 Cara B.Cu` y `2 Caras
+           F.Cu + B.Cu` con Vías), Ratsnest, Plano GND, Auto-Router A*, DRC,
+           exportación Gerber RS-274X + Excellon `.drl` + Pick & Place `.csv`
+           en `.zip` (compatible JLCPCB/PCBWay/KiCad) y Visor 3D interactivo.
+     - Conexión a Hardware Real: Web Serial API + `esptool-js` (flasheo ESP32/
+       ESP8266 desde el navegador) + Puente Hardware Legado LPT (`legacy-bridge`
+       con App Host Electron WebSocket :9876 + Extensión Chrome Manifest V3).
+     - Asistente IA MagIA (modos Tutor pedagógico y Agente de proyecto) con
+       caché en PostgreSQL (`AiCache`) y soporte multi-proveedor (Gemini, OpenAI,
+       Claude).
+     - Facturación SaaS (Stripe Checkout + Webhooks HMAC) y Gestión de
+       Instituciones/Colegios (`Organization` / `Classroom`) + Panel Admin.
+
+
+2. LENGUAJES DE PROGRAMACIÓN Y STACK TECNOLÓGICO
+--------------------------------------------------------------------------------
+Distribución de archivos (excluyendo node_modules, .git, dist, build):
+  - TypeScript (.ts)    : 86 archivos  (37,093 líneas) — Lógica backend, motores
+                          EDA/KiCad/PCB, generadores Blockly, APIs, tests
+  - TypeScript JSX (.tsx): 68 archivos (45,323 líneas) — UI React + Material UI
+  - JSON (.json)        : 14 archivos  ( 9,071 líneas) — Configuraciones, manifests
+  - JavaScript (.js)    :  7 archivos  ( 1,794 líneas) — Legacy Bridge LPT,
+                          extensión Chrome MV3, tests críticos backend
+  - CSS (.css)          :  3 archivos  (   399 líneas) — Estilos globales/Blockly
+  - HTML (.html)        :  3 archivos  (   140 líneas) — Entry Vite, popup/host LPT
+  - Prisma DSL (.prisma):  1 archivo   (   357 líneas) — Esquema relacional PostgreSQL
+  - SQL (.sql)          :  1 archivo   (   118 líneas) — Migraciones Prisma
+  - YAML (.yml)         :  1 archivo   (    27 líneas) — Docker Compose
+  - Markdown/Docs/Otros : 26 archivos  (README, guías, SVG, PDFs de auditoría)
+
+Distribución por carpeta raíz:
+  - frontend/           : 119 archivos
+  - backend/            :  66 archivos
+  - raíz (.)            :  14 archivos
+  - legacy-bridge/      :   9 archivos
+  - docs/               :   1 archivo
+  - .vscode/            :   1 archivo
+  TOTAL                 : 210 archivos
+
+Stack principal:
+  - Backend  : Node.js + NestJS 10.3 + TypeScript 5.3 + Prisma ORM 5.9 +
+               PostgreSQL 16 + Helmet 8.3 + @nestjs/throttler 6.8 +
+               class-validator/class-transformer + jsonwebtoken 9 + ws 8.21 +
+               @supabase/supabase-js 2.109 (opcional OAuth).
+  - Frontend : React 18.2 + TypeScript 5.3 + Vite 5.0 + Material UI (MUI 5.15) +
+               React Router DOM 6.30 + Blockly 12.5 + CodeMirror 6 + Three.js
+               0.187 + esptool-js 0.7 + lucide-react.
+  - Infra    : Docker Compose (`postgres:16-alpine` en :5432, perfil opcional
+               `simulador` con `ghcr.io/velxio/velxio:latest` en :8085).
+  - Hardware : Electron 31 + WebSocket (`ws`) para puerto paralelo LPT (:9876) +
+               Extensión Chrome Manifest V3 + PlatformIO (`esp32-bootstrap`).
+
+
+3. ESTRUCTURA RAÍZ DE CARPETAS Y ARCHIVOS CLAVE
+--------------------------------------------------------------------------------
+Magia-Control/
+├── docker-compose.yml              # PostgreSQL 16 + perfil opcional Velxio (:8085)
+├── .env.example                    # Plantilla de variables de entorno
+├── .gitignore                      # Ignora node_modules, dist, .env, Tokens Git
+├── README.md                       # Documentación base del proyecto
+├── docs/                           # Documentación técnica PDF
+├── esp32-bootstrap/                # Entorno auxiliar PlatformIO para ESP32
+├── legacy-bridge/                  # Puente para hardware legado Puerto Paralelo LPT
+│   ├── chrome-extension/           # Extensión Chrome MV3 (manifest, background, content, popup)
+│   └── host-app/                   # App Electron + Node WebSocket (:9876) + lpt-controller.js
+├── backend/                        # API REST NestJS (puerto 3000)
+│   ├── package.json
+│   ├── prisma/
+│   │   ├── schema.prisma           # 16 modelos relacionales + 3 enums PostgreSQL
+│   │   ├── migrations/             # Migraciones SQL versionadas
+│   │   └── seed.ts                 # Seeder inicial (planes, cursos, biblioteca, settings)
+│   ├── test/
+│   │   └── critical-flows.test.js  # Pruebas automatizadas backend (node --test)
+│   └── src/
+│       ├── main.ts                 # Bootstrap: rawBody, Helmet/CSP, CORS, ValidationPipe
+│       ├── app.module.ts           # Módulo raíz + ConfigModule + ThrottlerGuard global
+│       ├── prisma/                 # PrismaModule / PrismaService
+│       ├── auth/                   # AuthController, AuthService, JwtAuthGuard, AuthGuard,
+│       │                           # RolesGuard, @Roles(), DTOs (LoginDto, RegisterDto)
+│       ├── users/                  # Perfil usuario, sync, admin listado y cambio de rol
+│       ├── projects/               # CRUD proyectos, compilación arduino-cli, puertos seriales
+│       ├── academy/                # Cursos, lecciones, progreso, diagnóstico, aulas,
+│       │                           # calendario escolar (presets LATAM/ES), seeder y admin CRUD
+│       ├── ai/                     # Chat IA (tutor/agent), historial y caché AiCache
+│       ├── billing/                # Planes, Stripe checkout, webhook HMAC, PremiumGuard, LPT auth
+│       ├── organizations/          # Colegios/Instituciones B2B, licencias y panel admin
+│       ├── library/                # Biblioteca digital (categorías, recursos, capítulos)
+│       ├── settings/               # SystemSetting (configuración dinámica y librerías custom)
+│       └── lib/                    # Integración auxiliar Supabase
+└── frontend/                       # SPA React + Vite (puerto 5173)
+    ├── package.json
+    ├── vite.config.ts
+    └── src/
+        ├── App.tsx                 # Router React con lazy loading y ProtectedRoute
+        ├── context/                # AuthContext, IdeWorkspaceContext, ThemeContext
+        ├── theme/                  # Tema oscuro PCB MagIA-Control + modo claro
+        ├── blockly/                # Bloques custom, generadores C++/MicroPython, toolbox
+        ├── data/                   # exampleSchematics.ts (11 circuitos de ejemplo)
+        ├── pages/                  # 18 páginas principales (Landing, Cursos, LessonPlayer,
+        │                           # Library, Materials, Pricing, Login/Register/Forgot,
+        │                           # HomeDashboard, MyProjects, BlocksEditor, CodeEditor,
+        │                           # SimulatorPage, HardwareConnect, ChatIa, Profile, Admin)
+        ├── components/
+        │   ├── pcb/                # PcbEditorWorkspace.tsx, Pcb3DViewerModal.tsx
+        │   ├── simulator/          # KiCadSchematicModal.tsx, KiCadSymbolRenderer.tsx
+        │   ├── ide/                # WorkflowStepperBar, BoardPinoutPanel, ModulesCatalogPanel
+        │   ├── lessons/            # 7 laboratorios interactivos de electrónica básica
+        │   ├── creative-labs/      # 8 laboratorios avanzados (PID, ECG, EMG, Visión, Agro...)
+        │   └── (Admin panels, AcademicCalendar, TeacherGradebook, StlViewer3D, etc.)
+        └── lib/
+            ├── api.ts              # Cliente HTTP centralizado (Bearer JWT + typed APIs)
+            ├── electronicComponentsCatalog.ts # Catálogo completo + bandas EIA + unidades R/C/L
+            ├── canvasEditorEngine.ts          # Motor CAD 2D (Undo/Redo, Marquee, Snap, Copy/Paste)
+            ├── kicadExporter.ts               # Motor KiCad 7/8, ERC, .magia.json v2, UART helpers
+            ├── bomGenerator.ts                # Generador BOM + CSV
+            ├── pcb/                           # pcbTypes, pcbFootprints, pcbEngine,
+            │                                  # pcbGerberExporter (RS-274X/Excellon/CPL/ZIP),
+            │                                  # pcb3DGeometry
+            ├── lessonPracticeCatalog.ts       # Evaluador de prácticas guiadas + autoguardado
+            ├── boardProfiles.ts               # Perfiles ESP32/ESP8266/Arduino/STM32/PIC/AVR/8051
+            ├── projectSync.ts                 # Sincronización entre Bloques, Código y Simulador
+            ├── stlGenerator.ts                # Generador de carcasas 3D STL
+            └── __tests__/                     # kicadSchematic.test.ts (29), canvasEditorEngine.test.ts (6),
+                                               # pcbEditor.test.ts (6)
+
+
+4. ARQUITECTURA BACKEND (NESTJS — API REST)
+--------------------------------------------------------------------------------
+Puerto por defecto: 3000 (`process.env.PORT || 3000`).
+Validación global: `ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true })`.
+Rate limiting global: `ThrottlerGuard` (120 peticiones por minuto por IP por defecto).
+
+Mapa completo de controladores y endpoints:
+  1) Health (`AppController`):
+     - GET  /health                                  [Público]
+
+  2) Autenticación (`AuthController` -> `/auth`):
+     - POST /auth/register                           [Público] Registro con scrypt + JWT 7d
+     - POST /auth/login                              [Público] Login con verificación timingSafeEqual
+
+  3) Usuarios (`UsersController` -> `/users`):
+     - POST  /users/sync                             [JwtAuthGuard]
+     - GET   /users/me                               [JwtAuthGuard]
+     - PATCH /users/me                               [JwtAuthGuard]
+     - GET   /users/admin/all                        [JwtAuthGuard + Roles(admin)]
+     - PATCH /users/admin/:id/role                   [JwtAuthGuard + Roles(admin)]
+
+  4) Proyectos (`ProjectsController` -> `/projects`):
+     - GET    /projects                              [JwtAuthGuard] Lista proyectos del usuario
+     - POST   /projects                              [JwtAuthGuard] Crea proyecto
+     - POST   /projects/compile                      [JwtAuthGuard] Compila código con `arduino-cli` vía `execFile`
+     - GET    /projects/serial-ports                 [JwtAuthGuard] Lista puertos seriales locales
+     - GET    /projects/admin/all                    [JwtAuthGuard + Roles(admin)]
+     - GET    /projects/:id                          [JwtAuthGuard] Obtiene proyecto (verifica propiedad)
+     - PATCH  /projects/:id                          [JwtAuthGuard] Actualiza blocksData/schematicData/codeData
+     - DELETE /projects/:id                          [JwtAuthGuard] Elimina proyecto (verifica propiedad)
+
+  5) Academia y Calendario Escolar (`AcademyController` -> `/academy`):
+     - GET    /academy/courses                       [Público] Catálogo de cursos publicados
+     - GET    /academy/courses/:courseId             [Público] Detalle de curso + lecciones
+     - GET    /academy/leaderboard                   [Público] Tabla de posiciones XP
+     - GET    /academy/calendar/presets              [Público] Presets escolares (VE_MPPE, CO, MX, ES, etc.)
+     - GET    /academy/calendar/config               [JwtAuthGuard] Config calendario activa
+     - POST   /academy/calendar/config               [JwtAuthGuard] Guarda calendario escolar
+     - GET    /academy/me                            [JwtAuthGuard] Progreso y diagnóstico del alumno
+     - GET    /academy/student-profile               [JwtAuthGuard] Perfil académico
+     - POST   /academy/student-profile               [JwtAuthGuard] Crea/actualiza perfil académico
+     - POST   /academy/diagnostic                    [JwtAuthGuard] Guarda diagnóstico inicial
+     - POST   /academy/lessons/complete              [JwtAuthGuard] Registra lección completada + XP
+     - GET    /academy/classrooms                    [JwtAuthGuard] Aulas del docente
+     - POST   /academy/classrooms                    [JwtAuthGuard] Crea aula con código único
+     - POST   /academy/classrooms/join               [JwtAuthGuard] Alumno se une a un aula
+     - GET    /academy/teacher/students              [JwtAuthGuard] Libreta de notas / estudiantes del aula
+     - GET    /academy/admin/courses                 [JwtAuthGuard + Roles(admin)]
+     - POST   /academy/admin/courses                 [JwtAuthGuard + Roles(admin)]
+     - POST   /academy/admin/courses/:courseId/lessons [JwtAuthGuard + Roles(admin)]
+     - PATCH  /academy/admin/lessons/:id/media       [JwtAuthGuard + Roles(admin)]
+     - DELETE /academy/admin/lessons/:lessonId       [JwtAuthGuard + Roles(admin)]
+
+  6) Asistente IA (`AiController` -> `/ai`):
+     - POST   /ai/chat                               [JwtAuthGuard] Chat IA con caché `AiCache`
+     - GET    /ai/history                            [JwtAuthGuard] Historial por proyecto/usuario
+     - DELETE /ai/history                            [JwtAuthGuard] Limpia historial de chat
+
+  7) Facturación y Licencias (`BillingController` -> `/billing`):
+     - GET  /billing/plans                           [Público] Planes disponibles
+     - GET  /billing/me                              [JwtAuthGuard] Suscripción actual
+     - POST /billing/checkout                        [JwtAuthGuard] Crea sesión Stripe Checkout
+     - POST /billing/webhook                         [Público + Verificación firma HMAC Stripe rawBody]
+     - GET  /billing/license/verify                  [JwtAuthGuard] Verifica licencia activa
+     - GET  /billing/lpt/authorize                   [JwtAuthGuard + PremiumGuard] Autoriza puente LPT
+
+  8) Organizaciones B2B (`OrganizationsController` -> `/organizations`):
+     - POST   /organizations/inquiry                 [Público] Solicitud comercial colegios
+     - GET    /organizations/admin/overview          [JwtAuthGuard + Roles(admin)]
+     - GET    /organizations/admin/subscriptions     [JwtAuthGuard + Roles(admin)]
+     - GET    /organizations/admin                   [JwtAuthGuard + Roles(admin)]
+     - POST   /organizations/admin                   [JwtAuthGuard + Roles(admin)]
+     - PATCH  /organizations/admin/:id               [JwtAuthGuard + Roles(admin)]
+     - DELETE /organizations/admin/:id               [JwtAuthGuard + Roles(admin)]
+
+  9) Biblioteca Digital (`LibraryController` -> `/library`):
+     - GET    /library                               [Público] Lista categorías y recursos
+     - POST   /library/resources/:id/chapters        [JwtAuthGuard] Gestión de capítulos
+     - CRUD admin de categorías/recursos             [JwtAuthGuard + Roles(admin)]
+
+  10) Configuración del Sistema (`SystemSettingsController` -> `/admin/settings`):
+     - GET    /admin/settings/public                 [Público] Solo settings con `isPublic=true`
+     - GET    /admin/settings                        [JwtAuthGuard + Roles(admin)]
+     - PATCH  /admin/settings                        [JwtAuthGuard + Roles(admin)]
+     - DELETE /admin/settings/ai-cache               [JwtAuthGuard + Roles(admin)]
+     - PATCH  /admin/settings/plans/:planId          [JwtAuthGuard + Roles(admin)]
+
+
+5. ARQUITECTURA FRONTEND (REACT 18 + VITE + MUI 5)
+--------------------------------------------------------------------------------
+Puerto por defecto: 5173. Code splitting mediante `React.lazy` + `Suspense` en todas
+las rutas para optimizar el tiempo de carga inicial.
+
+Contextos globales:
+  - `ThemeContextProvider` : Tema industrial PCB oscuro / claro.
+  - `AuthProvider`         : Sesión JWT, usuario autenticado, rol (`user` | `admin`),
+                             login/register/logout y sincronización de token en `api.ts`.
+  - `IdeWorkspaceProvider` : Estado compartido en vivo del proyecto activo
+                             (`activeProject`, `blocksData`, `codeData`, `schematicData`,
+                             `boardProfileId`, `activeCodeSource`) permitiendo transición
+                             fluida entre Bloques -> Código -> Simulador/KiCad/PCB -> Hardware.
+
+Mapa de rutas (`frontend/src/App.tsx`):
+  Públicas:
+    /                                 -> LandingPage (portal dual)
+    /cursos                           -> CoursesHubPage
+    /cursos/:courseId/leccion/:lessonId -> LessonPlayerPage
+    /biblioteca                       -> LibraryPage
+    /materiales                       -> MaterialsFinderPage
+    /pricing                          -> PricingPage
+    /login, /register, /forgot-password
+
+  Protegidas (`ProtectedRoute`, requieren sesión):
+    /dashboard                        -> HomeDashboard
+    /projects                         -> MyProjects
+    /blocks                           -> BlocksEditorPage (Blockly v12)
+    /code                             -> CodeEditorPage (CodeMirror 6 + compilación)
+    /schematics                       -> Redirección a /simulator?mode=schematic
+    /simulator                        -> SimulatorPage (3 vistas: Simulador | Esquemático KiCad | Diseño PCB)
+    /hardware                         -> HardwareConnectPage (Web Serial, esptool-js, LPT Bridge)
+    /chat-ia                          -> ChatIaPage
+    /profile                          -> ProfilePage
+
+  Administración (`ProtectedRoute requireAdmin={true}`):
+    /admin                            -> AdminDashboard (usuarios, cursos, orgs, biblioteca, settings)
+
+Motor EDA unificado en `/simulator`:
+  - Vista 1 (`⚡ Simulador`): Simulación eléctrica/lógica discreta 60 FPS, sondas de
+    voltaje al vuelo, instrumentos virtuales flotantes, Consola Serial UART condicional
+    (solo visible si `viewMode === 'simulator'` y existe al menos 1 MCU en el tablero),
+    Inspector Contextual Flotante con clic derecho (`3.3 V / 5 V` en MCUs/módulos,
+    valores R/C/L con bandas EIA en vivo, fuentes DC, colores LED).
+  - Vista 2 (`📐 Esquemático KiCad`): Símbolos IEEE/IEC, exclusión automática de
+    instrumentos virtuales, librería Power global (`GND`, `VCC`, `+3.3V`, `+5V`, `+12V`),
+    estiramiento 2D de cables, etiquetas independientes, motor ERC, BOM, cajetín
+    editable y exportación `.kicad_sch` / `.net` / `SVG` / `PNG`.
+  - Vista 3 (`🟩 Diseño PCB`): Arquitectura modular desacoplada en `lib/pcb/` y
+    `components/pcb/`: huellas físicas en mm, sincronización Netlist -> Ratsnest,
+    soporte 1 Cara (`B.Cu`) y 2 Caras (`F.Cu + B.Cu` con Vías), Plano GND, Auto-Router
+    A*, DRC, exportación Gerber RS-274X + Excellon `.drl` + Pick & Place `.csv` en `.zip`
+    y Visor 3D WebGL interactivo (`Three.js` con FR-4 1.6 mm, máscara seleccionable,
+    acabado HASL/ENIG, modelos 3D procedurales y captura PNG).
+  - Persistencia unificada: Guardado en PC Local (`.magia.json` v2 con esquema,
+    etiquetas, waypoints, cajetín y `pcbLayout`) y en Nube (`Project.schematicData`).
+
+
+6. BASE DE DATOS (POSTGRESQL 16 + PRISMA ORM)
+--------------------------------------------------------------------------------
+Motor: PostgreSQL 16 (`DATABASE_URL` en `backend/prisma/schema.prisma`).
+Enums (3):
+  - `Role`      : `user`, `admin`
+  - `BoardType` : `ESP32`, `Arduino`, `STM32`
+  - `ChatMode`  : `tutor`, `agent`
+
+Modelos relacionales (16 tablas con índices optimizados y borrado en cascada):
+  1.  `User`                   (UUID, email único, supabaseId opcional, passwordHash scrypt, role, organizationId, classroomCode)
+  2.  `Project`                (blocksData Json, schematicData Json [incluye hybridCircuit + pcbLayout], codeData Text, boardType, isPrivate, userId)
+  3.  `Plan`                   (name único, stripePriceId, price, features Json)
+  4.  `Subscription`           (userId, planId, stripeSubscriptionId, status, currentPeriodEnd)
+  5.  `Payment`                (userId, amount, currency, stripePaymentIntentId, status)
+  6.  `ChatMessage`            (userId, projectId opcional, role, mode, content Text)
+  7.  `AiCache`                (cacheKey único, mode, prompt, response, hits)
+  8.  `Course`                 (slug id, title, audience, level, estimatedHours, tags, recommendedMaterials, isPublished, sortOrder)
+  9.  `Lesson`                 (id, courseId, title, xpReward, isPremium, labType, labConfig, videoUrl, wokwiUrl, simulideUrl, guidePdfUrl, theoryBlocks Json)
+  10. `QuizQuestion`           (lessonId, prompt, options Json, correctIndex, explanation)
+  11. `DiagnosticProfile`      (userId único, audienceRole, ageGroup, skillLevel, interests, recommendedTrack, xp, streakDays, hearts)
+  12. `CourseProgress`         (unique [userId, courseId, lessonId], completed, score, attempts, xpEarned)
+  13. `Organization`           (colegio/institución, maxSeats, usedSeats, annualPrice, status, expiresAt)
+  14. `Classroom`              (code único, name, gradeLevel, teacherId)
+  15. `AcademicCalendarConfig` (asociado a Organization o Classroom, countryPreset, modality, startDate, endDate, gradingScale, passingPercent, termsConfig Json, holidays Json)
+  16. `StudentProfile`         (userId único, fullName, nationalId, age, schoolYear, section, institution, guardianName, classroomId, badges Json)
+  17. `SystemSetting`          (key PK, category GENERAL|ACADEMY|AI|BILLING, valueType, value Text, isPublic)
+  18. `LibraryCategory`        (slug único, name, defaultColor, orderIndex)
+  19. `LibraryResource`        (categoryId, subtopic, title, resourceType, url, summary, tags, pedagogyTier, featured, chapters Json)
+  *(Total real: 19 modelos Prisma + 3 enums).*
+
+
+7. AUDITORÍA DE SEGURIDAD (CONTROLES EXISTENTES Y HALLAZGOS / RECOMENDACIONES)
+--------------------------------------------------------------------------------
+7.1 Controles de Seguridad Verificados en el Código (Fortalezas):
+  [OK] Hashing de contraseñas robusto: `crypto.scryptSync` (salt aleatorio de 16
+       bytes + clave derivada de 64 bytes) con comparación en tiempo constante
+       (`crypto.timingSafeEqual`) en `backend/src/auth/auth.service.ts`.
+  [OK] Filtrado estricto de datos sensibles: `passwordHash` es removido en
+       `AuthService`, `AuthGuard` y `JwtAuthGuard` antes de adjuntar `request.user`
+       o devolver respuestas HTTP.
+  [OK] Validación estricta de entrada: `ValidationPipe({ whitelist: true,
+       transform: true, forbidNonWhitelisted: true })` bloquea Mass Assignment y
+       propiedades no declaradas en DTOs.
+  [OK] Prevención de SQL Injection: Acceso exclusivo mediante consultas
+       parametrizadas de Prisma ORM.
+  [OK] Prevención de Command Injection en compilación remota: `ProjectsService`
+       ejecuta `arduino-cli` mediante `child_process.execFile` (sin invocar shell),
+       con timeout de 15 s y limpieza garantizada de archivos temporales.
+  [OK] Verificación criptográfica de Webhooks Stripe: `rawBody: true` + firma
+       HMAC-SHA256 (`createHmac('sha256')` + `timingSafeEqual`) en `BillingService`.
+  [OK] Protección contra fuerza bruta / DoS básico: `ThrottlerGuard` global
+       (120 req/min) + `helmet` en cabeceras HTTP.
+  [OK] RBAC y control de propiedad: Rutas administrativas protegidas con
+       `@UseGuards(JwtAuthGuard, RolesGuard)` + `@Roles(Role.admin)`, rutas premium
+       con `PremiumGuard`, y rutas frontend con `ProtectedRoute`.
+  [OK] Sin vectores XSS peligrosos en páginas principales: Cero usos de `eval()` o
+       `dangerouslySetInnerHTML` en las páginas de `frontend/src/pages/` y
+       sanitización de etiquetas SVG/S-Expression en `kicadExporter.ts`.
+
+7.2 Hallazgos de Seguridad y Recomendaciones Prioritarias antes de Producción:
+  [ALTO] 1. Secreto JWT por defecto en código fuente (`DEFAULT_DEV_JWT_SECRET`):
+         `auth.service.ts`, `auth.guard.ts` y `jwt-auth.guard.ts` usan una cadena
+         fallback (`magia-control-local-dev-secret-change-in-prod`) si `JWT_SECRET`
+         no está definida.
+         -> Acción: En producción (`NODE_ENV=production`), abortar el arranque si
+            `JWT_SECRET` no existe o tiene menos de 32 bytes de entropía.
+
+  [MEDIO] 2. CSP permisiva en `scriptSrc` (`'unsafe-inline'` y `'unsafe-eval'`) y
+          `connectSrc` amplio (`https:`, `wss:`):
+          Necesario actualmente por compatibilidad con Blockly/iframes, pero amplía
+          superficie ante XSS.
+          -> Acción: Restringir `connectSrc` a dominios explícitos (API, Supabase,
+             APIs IA) y migrar a CSP con nonces donde sea compatible.
+
+  [MEDIO] 3. CORS abierto a cualquier `chrome-extension://`:
+          `main.ts` permite `origin.startsWith('chrome-extension://')`.
+          -> Acción: En producción, fijar el ID exacto de la extensión publicada en
+             Chrome Web Store (`chrome-extension://<EXTENSION_ID>`).
+
+  [MEDIO] 4. Almacenamiento y vigencia de tokens JWT (7 días en cliente):
+          -> Acción: Evaluar access tokens cortos (15–60 min) + refresh tokens en
+             cookies `HttpOnly`, `Secure`, `SameSite=Lax` con revocación en BD.
+
+  [BAJO]  5. Archivos de credenciales locales en el workspace:
+          Existen `.env`, `backend/.env`, `frontend/.env` y `Tokens Git` en local
+          (correctamente listados en `.gitignore`), y `docker-compose.yml` usa
+          credenciales por defecto de desarrollo (`magia_user`/`magia_password`).
+          -> Acción: Inyectar secretos desde un Secret Manager en despliegue y
+             rotar cualquier token antes de publicar en entornos compartidos.
+
+  [BAJO]  6. Duplicación de Guard (`auth.guard.ts` y `jwt-auth.guard.ts`):
+          Ambos implementan lógica JWT casi idéntica.
+          -> Acción: Consolidar en un único `JwtAuthGuard` para evitar divergencias
+             de seguridad en futuras actualizaciones.
+
+
+8. ESTADO ACTUAL DE PRUEBAS Y COMPILACIÓN
+--------------------------------------------------------------------------------
+Pruebas automatizadas verificadas:
+  - `frontend/src/lib/__tests__/kicadSchematic.test.ts`     : 29 / 29 PASS
+  - `frontend/src/lib/__tests__/canvasEditorEngine.test.ts` :  6 /  6 PASS
+  - `frontend/src/lib/__tests__/pcbEditor.test.ts`          :  6 /  6 PASS
+  - `backend/test/critical-flows.test.js`                   : Suite disponible (`npm test`)
+  Total suites frontend verificadas en esta sesión          : 41 / 41 PASS
+
+Compilación de producción frontend (`cd frontend && npx tsc --noEmit && npm run build`):
+  - `tsc --noEmit` : 0 errores
+  - `tsc -b`       : 0 errores
+  - `vite build`   : 1,428 módulos transformados en 27.06 s (exit code 0)
+
+
+9. GUÍA RÁPIDA DE ARRANQUE LOCAL (PARA DESARROLLADORES / IA)
+--------------------------------------------------------------------------------
+1) Base de datos PostgreSQL:
+     docker compose up -d postgres
+2) Backend (NestJS en http://localhost:3000):
+     cd backend && npm install && npx prisma generate && npx prisma db push && npm run prisma:seed && npm run start:dev
+3) Frontend (Vite React en http://localhost:5173):
+     cd frontend && npm install && npm run dev
+4) (Opcional) Simulador Velxio embebido en http://localhost:8085:
+     docker compose --profile simulador up -d
+================================================================================
+FIN DEL INFORME DE AUDITORÍA TÉCNICA Y DE SEGURIDAD — MAGIA-CONTROL
+================================================================================

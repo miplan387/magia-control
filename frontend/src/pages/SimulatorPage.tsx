@@ -91,9 +91,14 @@ import SyncRoundedIcon from '@mui/icons-material/SyncRounded';
 import ComputerRoundedIcon from '@mui/icons-material/ComputerRounded';
 import CloudUploadRoundedIcon from '@mui/icons-material/CloudUploadRounded';
 import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
+import DeveloperBoardRoundedIcon from '@mui/icons-material/DeveloperBoardRounded';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { KiCadSchematicModal } from '../components/simulator/KiCadSchematicModal';
+import { PcbEditorWorkspace } from '../components/pcb/PcbEditorWorkspace';
+import { syncSchematicToPcbState } from '../lib/pcb/pcbEngine';
+import { createDefaultPcbDocumentState, parsePcbDocumentState } from '../lib/pcb/pcbTypes';
+import type { PcbDocumentState } from '../lib/pcb/pcbTypes';
 import {
   KICAD_CLASSIC_PALETTE,
   KICAD_DARK_PALETTE,
@@ -3207,8 +3212,9 @@ export const SimulatorPage: React.FC = () => {
   const [kicadModalOpen, setKicadModalOpen] = useState<boolean>(false);
   const [kicadModalZ, setKicadModalZ] = useState<number>(1420);
 
-  // Conmutador unificado del lienzo principal: Vista Simulador (Prototipo) <-> Vista Esquemático (KiCad Eeschema)
-  const [canvasViewMode, setCanvasViewMode] = useState<'simulator' | 'kicad'>('simulator');
+  // Conmutador unificado del lienzo principal: Simulador <-> Esquemático KiCad <-> Diseño PCB
+  const [canvasViewMode, setCanvasViewMode] = useState<'simulator' | 'kicad' | 'pcb'>('simulator');
+  const [pcbState, setPcbState] = useState<PcbDocumentState>(() => createDefaultPcbDocumentState());
   // Tema unificado para AMBOS lienzos (Simulador y Esquemático KiCad): 'dark' (PCB oscuro) | 'light' (laboratorio claro)
   const [canvasTheme, setCanvasTheme] = useState<'dark' | 'light'>('dark');
   const isCanvasLight = canvasTheme === 'light';
@@ -4317,12 +4323,13 @@ export const SimulatorPage: React.FC = () => {
     setWires(res.wires);
     setKicadWireOffsets({});
     setKicadWireWaypoints({});
+    setPcbState((prev) => syncSchematicToPcbState(prev, res.components, res.wires, catalogMap));
     setSyncStatus('synced');
     if (kicadErcOpen) {
       setKicadErcReport(runKiCadErc(res.kicadModel, res.components, res.wires, catalogMap));
     }
     setToastMsg(
-      `✅ Sincronizado: ${res.summary.symbolCount} símbolos, ${res.summary.netCount} redes y ${res.summary.wireCount} cables reconciliados entre Simulador y Esquemático KiCad${
+      `✅ Sincronizado: ${res.summary.symbolCount} símbolos, ${res.summary.netCount} redes y ${res.summary.wireCount} cables reconciliados entre Simulador, Esquemático KiCad y Diseño PCB${
         res.summary.virtualInstrumentCount > 0
           ? ` (${res.summary.virtualInstrumentCount} inst. virtuales preservados)`
           : ''
@@ -4923,6 +4930,9 @@ export const SimulatorPage: React.FC = () => {
     const cloned = cloneSnapshot({ components: ex.components, wires: ex.wires });
     setComponents(cloned.components);
     setWires(cloned.wires);
+    setPcbState(
+      syncSchematicToPcbState(createDefaultPcbDocumentState(), cloned.components, cloned.wires, catalogMap),
+    );
     setOpenSchematicModalOpen(false);
     handleResetZoom();
     setToastMsg(`📂 Esquema cargado: ${ex.title}`);
@@ -4954,6 +4964,12 @@ export const SimulatorPage: React.FC = () => {
     });
     setComponents(cloned.components);
     setWires(cloned.wires);
+    const savedPcb = parsePcbDocumentState((raw as { pcbLayout?: unknown } | null)?.pcbLayout);
+    setPcbState(
+      savedPcb
+        ? syncSchematicToPcbState(savedPcb, cloned.components, cloned.wires, catalogMap)
+        : syncSchematicToPcbState(createDefaultPcbDocumentState(), cloned.components, cloned.wires, catalogMap),
+    );
     setOpenSchematicModalOpen(false);
     handleResetZoom();
     setToastMsg(`📂 Esquema del proyecto "${activeProject?.name || 'Activo'}" restaurado.`);
@@ -5295,7 +5311,10 @@ export const SimulatorPage: React.FC = () => {
       wires,
       updatedAt: new Date().toISOString(),
     };
-    const mergedSchematic: SchematicPayload & { hybridCircuit: HybridSchematicData } = {
+    const mergedSchematic: SchematicPayload & {
+      hybridCircuit: HybridSchematicData;
+      pcbLayout?: PcbDocumentState;
+    } = {
       ...(schematicData || {
         components: [],
         wires: [],
@@ -5305,6 +5324,7 @@ export const SimulatorPage: React.FC = () => {
         boardProfileId,
       },
       hybridCircuit: hybridPayload,
+      pcbLayout: pcbState,
     };
 
     setSchematicDataLive(mergedSchematic);
@@ -5360,6 +5380,7 @@ export const SimulatorPage: React.FC = () => {
       components,
       wires,
       catalogMap,
+      pcbLayout: pcbState,
     });
 
     const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8' });
@@ -5410,10 +5431,14 @@ export const SimulatorPage: React.FC = () => {
       wires,
       updatedAt: nowIso,
     };
-    const mergedSchematic: SchematicPayload & { hybridCircuit: HybridSchematicData } = {
+    const mergedSchematic: SchematicPayload & {
+      hybridCircuit: HybridSchematicData;
+      pcbLayout?: PcbDocumentState;
+    } = {
       ...(schematicData || { components: [], wires: [] }),
       meta: { ...(schematicData?.meta || {}), boardProfileId },
       hybridCircuit: hybridPayload,
+      pcbLayout: pcbState,
     };
     setSchematicDataLive(mergedSchematic);
 
@@ -5467,6 +5492,11 @@ export const SimulatorPage: React.FC = () => {
       handleReset();
       setComponents(doc.components);
       setWires(doc.wires);
+      setPcbState(
+        doc.pcbLayout
+          ? syncSchematicToPcbState(doc.pcbLayout, doc.components, doc.wires, catalogMap)
+          : syncSchematicToPcbState(createDefaultPcbDocumentState(), doc.components, doc.wires, catalogMap),
+      );
       setKicadWireOffsets({});
       setKicadWireWaypoints({});
       setKicadTitleBlock(doc.titleBlock);
@@ -5497,6 +5527,12 @@ export const SimulatorPage: React.FC = () => {
     handleReset();
     setComponents(hybrid.components);
     setWires(hybrid.wires || []);
+    const cloudPcb = parsePcbDocumentState((proj.schematicData as { pcbLayout?: unknown } | null)?.pcbLayout);
+    setPcbState(
+      cloudPcb
+        ? syncSchematicToPcbState(cloudPcb, hybrid.components, hybrid.wires || [], catalogMap)
+        : syncSchematicToPcbState(createDefaultPcbDocumentState(), hybrid.components, hybrid.wires || [], catalogMap),
+    );
     setKicadWireOffsets({});
     setKicadWireWaypoints({});
     selectProject(proj.id);
@@ -6232,7 +6268,7 @@ export const SimulatorPage: React.FC = () => {
                           size="small"
                           exclusive
                           value={canvasViewMode}
-                          onChange={(_, val: 'simulator' | 'kicad' | null) => {
+                          onChange={(_, val: 'simulator' | 'kicad' | 'pcb' | null) => {
                             if (!val) return;
                             setCanvasViewMode(val);
                             setWiringStart(null);
@@ -6249,6 +6285,15 @@ export const SimulatorPage: React.FC = () => {
                                 }
                                 return next;
                               });
+                            } else if (val === 'pcb') {
+                              setPcbState((prev) =>
+                                syncSchematicToPcbState(
+                                  prev,
+                                  componentsRef.current,
+                                  wiresRef.current,
+                                  catalogMap,
+                                ),
+                              );
                             }
                           }}
                           sx={{
@@ -6278,6 +6323,10 @@ export const SimulatorPage: React.FC = () => {
                           <ToggleButton value="kicad">
                             <ArchitectureRoundedIcon sx={{ fontSize: 15, mr: 0.35 }} />
                             Esquemático KiCad
+                          </ToggleButton>
+                          <ToggleButton value="pcb">
+                            <DeveloperBoardRoundedIcon sx={{ fontSize: 15, mr: 0.35 }} />
+                            Diseño PCB
                           </ToggleButton>
                         </ToggleButtonGroup>
 
@@ -6329,7 +6378,8 @@ export const SimulatorPage: React.FC = () => {
                         </Tooltip>
                       </Box>
 
-                      {/* FILA 3: NAVEGACIÓN, PANELES LATERALES Y EJECUCIÓN CONTEXTUAL (Simular/Reset SOLO en Simulador; herramientas KiCad SOLO en KiCad) */}
+                      {/* FILA 3: NAVEGACIÓN, PANELES LATERALES Y EJECUCIÓN CONTEXTUAL (Simular/Reset SOLO en Simulador; herramientas KiCad en Simulador/KiCad) */}
+                      {canvasViewMode !== 'pcb' && (
                       <Box sx={{ ...rowSx, justifyContent: 'space-between' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.65 }}>
                           {/* Zoom -, %, +, Centrar */}
@@ -6536,8 +6586,10 @@ export const SimulatorPage: React.FC = () => {
                           </Typography>
                         </Box>
                       </Box>
+                      )}
 
                       {/* FILA 4 (PEGADA DIRECTAMENTE AL LIENZO): Color cables (Simulador y KiCad) -> # Rejilla (Snap) -> Quitar + Selección */}
+                      {canvasViewMode !== 'pcb' && (
                       <Box
                         sx={{
                           ...rowSx,
@@ -6665,6 +6717,7 @@ export const SimulatorPage: React.FC = () => {
                           Clic derecho sobre componente, cable o lienzo para Copiar / Pegar / Rotar / Valores R-C-L
                         </Typography>
                       </Box>
+                      )}
                     </Box>
                   );
                 })()}
@@ -6776,7 +6829,19 @@ export const SimulatorPage: React.FC = () => {
                   </Box>
                 )}
 
-                {/* LIENZO SVG PANORÁMICO UNIFICADO (MODO SIMULADOR PCB <-> MODO ESQUEMÁTICO KICAD) */}
+                {/* LIENZO UNIFICADO: SIMULADOR <-> ESQUEMÁTICO KICAD <-> DISEÑO PCB */}
+                {canvasViewMode === 'pcb' ? (
+                  <PcbEditorWorkspace
+                    components={components}
+                    wires={wires}
+                    catalogMap={catalogMap}
+                    pcbState={pcbState}
+                    onChangePcbState={setPcbState}
+                    projectName={kicadTitleBlock.title || kicadProjectName}
+                    isCanvasLight={isCanvasLight}
+                    onNotify={(msg) => setToastMsg(msg)}
+                  />
+                ) : (
                 <Box
                   ref={canvasBoxRef}
                   sx={{
@@ -7734,8 +7799,10 @@ export const SimulatorPage: React.FC = () => {
                     </Box>
                   )}
                 </Box>
+                )}
 
-                {/* Barra inferior rápida de Instrumentos Virtuales colocados */}
+                {/* Barra inferior rápida de Instrumentos Virtuales colocados (solo en Simulador / KiCad) */}
+                {canvasViewMode !== 'pcb' && (
                 <Box
                   sx={{
                     px: 1.25,
@@ -7784,6 +7851,7 @@ export const SimulatorPage: React.FC = () => {
                       : 'Clic en Pulsadores/Switches para conmutar · Clic en Instrumentos para abrir panel'}
                   </Typography>
                 </Box>
+                )}
               </Paper>
             </Box>
 

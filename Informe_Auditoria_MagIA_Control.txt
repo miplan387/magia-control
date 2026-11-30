@@ -1,0 +1,138 @@
+================================================================================
+INFORME DE AUDITORÍA TÉCNICA — MAGIA-CONTROL
+Terminal Serial UART Condicional e Inspector Contextual 3.3 V / 5 V
+================================================================================
+Fecha de auditoría : 29 de noviembre de 2026
+Alcance            : Frontend (Simulador Híbrido y Esquemático KiCad Eeschema)
+Pruebas            : 35 / 35 PASS (29/29 KiCad+UART + 6/6 CAD)
+Compilación        : 0 errores (npx tsc --noEmit && npm run build)
+Dictamen           : APROBADO — SIN REGRESIONES NI OBSERVACIONES ABIERTAS
+================================================================================
+
+1. CUMPLIMIENTO DE REGLAS DE ORO Y ALCANCE QUIRÚRGICO
+--------------------------------------------------------------------------------
+Se auditó la frontera de cambios confirmando que NO se modificaron backend/,
+schema.prisma, SystemSetting, Cursos, Editor de Bloques, Editor de Código ni
+Conectar Hardware Real.
+
+Archivos modificados / verificados en alcance:
+  [MODIFICADO] frontend/src/lib/kicadExporter.ts (3,315 líneas totales)
+    - Helpers puros de Consola Serial UART condicional:
+      shouldShowSerialConsole, listMicrocontrollerUartPorts,
+      isMicrocontrollerComponent, encodeSerialTxPayload, enqueueMcuUartRxBytes,
+      getMcuSerialAvailable, consumeMcuUartRxBuffer, formatSerialEntryDisplay.
+    - Helpers puros de nivel lógico estricto (3.3 V / 5 V):
+      isLogicVoltageSelectableDef, setMcuLogicVoltage,
+      resolveStrictLogicVoltage, computeMcuDigitalOutputVoltage,
+      computeMcuPowerPinVoltage.
+
+  [MODIFICADO] frontend/src/pages/SimulatorPage.tsx (9,517 líneas totales)
+    - Eliminación definitiva del botón "Propiedades" y del panel lateral fijo
+      derecho "Propiedades" en ambas vistas (Simulador y Esquemático KiCad).
+    - Renderizado condicional de la columna derecha "Consola Serial UART".
+    - Integración de 3.3 V / 5 V en evaluateHybridCircuit y sincronización
+      automática de baudrate cuando el firmware ejecuta Serial.begin(...).
+    - Inspector Contextual Flotante adaptativo con clic derecho en ambos lienzos.
+
+  [MODIFICADO] frontend/src/lib/__tests__/kicadSchematic.test.ts (2,082 líneas)
+    - Incorporación de Tests 27, 28 y 29 cubriendo consola condicional,
+      configuración UART + flujo TX -> RX y selector lógico 3.3 V / 5 V.
+
+  [INTACTO]    backend/, prisma/schema.prisma, SystemSetting, Cursos, Bloques,
+               Editor de Código y Conectar Hardware Real.
+
+
+2. AUDITORÍA FUNCIONAL
+--------------------------------------------------------------------------------
+2.1 FASE 1 — Limpieza UI y Consola Serial UART Condicional
+  - Visibilidad estricta (shouldShowSerialConsole):
+      * Visible ÚNICAMENTE cuando canvasViewMode === 'simulator' Y existe al
+        menos un microcontrolador en el lienzo (ESP32, ESP8266, Arduino, STM32,
+        PIC, AVR, 8051).
+      * Oculta por completo cuando no hay MCU o cuando está activo
+        "Esquemático KiCad", dejando el 100 % del ancho útil al lienzo.
+  - Barra de configuración funcional en cabecera UART:
+      * Selector de Puerto / MCU: lista los MCUs del lienzo (U1 - UART0,
+        U2 - UART0, etc.) indicando su nivel lógico (3.3V / 5V).
+      * Selector de Baudrate: 9600, 19200, 38400, 57600, 115200 bps + 8N1.
+      * Selector de Fin de Línea (EOL): NL (\n), CR (\r), NL+CR (\r\n), Ninguno.
+      * Controles de visualización: Timestamps, Auto-scroll, ASCII / HEX,
+        indicador RX buf (Serial.available()) y botón Limpiar.
+  - Entrada TX + Botón Enviar (Enter):
+      * Registra la trama enviada ("TX -> ...") en la consola e inyecta los bytes
+        en el buffer RX (uartRxBuffersRef / Serial.available()) del MCU destino.
+      * Procesa comandos en tiempo real cuando la simulación está activa
+        (LED ON, LED OFF, STATUS, PING, HELP y eco Serial.read()).
+
+2.2 FASE 2 — Inspector Contextual Flotante (Clic Derecho en Ambos Lienzos)
+  - Campos comunes para todo componente:
+      * Referencia, Valor / Código visible, Nombre personalizado,
+        toggles Ref / Valor / Nombre, botón "↺ Centrar Etiquetas" y acciones CAD
+        (Copiar, Pegar, Rotar 90°, Duplicar, Quitar).
+      * Aislamiento de teclado en campos editables (stopPropagation salvo Esc)
+        para no activar atajos del lienzo mientras se escribe.
+  - Microcontroladores y Módulos Lógicos:
+      * Selector estricto de 2 niveles: [ 3.3 V ] | [ 5 V ] únicamente.
+      * Impacto inmediato en el motor eléctrico (3.30 V o 5.00 V en pines
+        VCC/3V3/5V y salidas digitales HIGH).
+  - Pasivos (Resistencias, Potenciómetros, Condensadores, Bobinas):
+      * Entrada numérica + selector de unidad (Ω/kΩ/MΩ, pF/nF/µF/mF, nH/µH/mH/H),
+        presets comerciales rápidos, cálculo en vivo de 4 bandas de color EIA y
+        slider de cursor para potenciómetros.
+  - Baterías / Fuentes DC y LEDs:
+      * Baterías / Fuentes DC: voltaje editable (0.1 V - 48 V) + presets
+        rápidos (1.5 V, 3.3 V, 5 V, 9 V, 12 V).
+      * LEDs: selector de color de emisión (Rojo, Verde, Azul, Amarillo, Blanco)
+        con actualización de Vf.
+  - Otros componentes soportados en menú contextual:
+      * Power Rails (VCC, +3.3V, +5V, +12V), frecuencia en Hz (NE555/Generador),
+        polaridad común (Ánodo/Cátodo) e Instrumentos Virtuales ("Abrir Panel
+        Interactivo").
+
+
+3. EVIDENCIA DE PRUEBAS AUTOMATIZADAS (35 / 35 APROBADAS)
+--------------------------------------------------------------------------------
+Comando ejecutado después de la última edición:
+  cd frontend && npx tsc --module commonjs --target ES2022 --moduleResolution node --types node --skipLibCheck --outDir /tmp/kicad-test-dist src/lib/__tests__/kicadSchematic.test.ts src/lib/__tests__/canvasEditorEngine.test.ts && RUN_KICAD_TESTS=1 node /tmp/kicad-test-dist/lib/__tests__/kicadSchematic.test.js && RUN_CAD_TESTS=1 node /tmp/kicad-test-dist/lib/__tests__/canvasEditorEngine.test.js && rm -rf /tmp/kicad-test-dist
+
+3.1 Suite kicadSchematic.test.ts: 29 / 29 PASS
+  - Tests 1-26  : Regresión completa KiCad Eeschema, ERC, BOM, S-Expression,
+                  estiramiento 2D, etiquetas, Power Library, bandas EIA,
+                  guardado .magia.json v2, barra 4 filas y menú contextual. (26/26 PASS)
+  - Test 27     : Visibilidad condicional de Consola Serial UART (false sin MCU,
+                  false en KiCad incluso con MCU, true solo en Simulador con MCU
+                  y listado U1 - UART0 / U2 - UART0).                       (PASS)
+  - Test 28     : Configuración UART (9600..115200, EOL NL/CR/NL+CR/Ninguno),
+                  inyección TX -> buffer RX (Serial.available y consumo) y
+                  formato ASCII / HEX con y sin timestamps.                 (PASS)
+  - Test 29     : Selector contextual estricto 3.3 V / 5 V en MCUs y módulos
+                  digitales (excluido en pasivos/LEDs/baterías) verificando
+                  salidas HIGH (3.30 V / 5.00 V) y pines VCC/3V3/5V.        (PASS)
+
+3.2 Suite canvasEditorEngine.test.ts: 6 / 6 PASS
+  - Tests 1-6   : Inicio limpio/práctica guiada, validación de todos los
+                  ejemplos, Auto-Nodo + medición 9.00 V, Snap-to-Grid con zoom,
+                  Marquee + Copiar/Pegar/Eliminar y Undo/Redo completo.     (6/6 PASS)
+
+
+4. VERIFICACIÓN DE COMPILACIÓN Y CERO REGRESIONES
+--------------------------------------------------------------------------------
+Comando ejecutado después de la última edición:
+  cd frontend && npx tsc --noEmit && npm run build
+
+Resultado observado:
+  - Exit code         : 0
+  - TypeScript        : 0 errores, 0 variables/imports sin usar (tsc -b)
+  - Vite build        : 1,405 módulos transformados, completado en 21.45 s
+  - Bundle Simulator  : dist/assets/SimulatorPage-BGDz0CS0.js (368.32 kB | gzip: 105.05 kB)
+  - Cero regresiones  : Simulación 60 FPS, tema Claro/Oscuro en ambos lienzos,
+                        controles permanentes (Color cables, Rejilla, Quitar, ERC,
+                        Cajetín, BOM, SVG/PNG, Exportar KiCad) y guardado
+                        Local (.magia.json) / Nube operativos.
+
+
+5. DICTAMEN FINAL
+--------------------------------------------------------------------------------
+APROBADO. La implementación cumple el 100 % de los requisitos de la Fase 1,
+Fase 2 y Fase 3, manteniendo alcance quirúrgico estricto y cero regresiones.
+================================================================================

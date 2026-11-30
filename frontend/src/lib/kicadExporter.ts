@@ -28,6 +28,8 @@ import type {
 } from './electronicComponentsCatalog';
 import type { Point2D } from './canvasEditorEngine';
 import { detectDirectPowerGndShort } from './lessonPracticeCatalog';
+import { parsePcbDocumentState } from './pcb/pcbTypes';
+import type { PcbDocumentState } from './pcb/pcbTypes';
 
 export interface KiCadPinInstance {
   pinId: string;
@@ -2831,11 +2833,12 @@ export interface MagiaProjectFileV2 {
   components: PlacedComponent[];
   wires: WireWithWaypoints[];
   junctions: KiCadJunctionPoint[];
+  pcbLayout?: PcbDocumentState;
 }
 
 /**
  * Serializa el diseño completo a formato estructurado `.magia.json` v2
- * preservando componentes, valores R/C/L, etiquetas movidas, cables estirados en X/Y y cajetín KiCad.
+ * preservando componentes, valores R/C/L, etiquetas movidas, cables estirados en X/Y, cajetín KiCad y diseño PCB.
  */
 export function serializeMagiaProjectFile(params: {
   name: string;
@@ -2845,8 +2848,9 @@ export function serializeMagiaProjectFile(params: {
   wires: CircuitWire[];
   catalogMap: Map<string, ElectronicComponentDef>;
   boardName?: string;
+  pcbLayout?: PcbDocumentState;
 }): string {
-  const { name, boardProfile, titleBlock, components, wires, catalogMap, boardName } = params;
+  const { name, boardProfile, titleBlock, components, wires, catalogMap, boardName, pcbLayout } = params;
   const cleanName = escapeSvgLabel(name || titleBlock.title || 'Proyecto MagIA-Control', 72) || 'Proyecto MagIA-Control';
   const model = buildKiCadSchematicModel({
     components,
@@ -2885,6 +2889,7 @@ export function serializeMagiaProjectFile(params: {
       return copy;
     }),
     junctions: model.junctions,
+    ...(pcbLayout ? { pcbLayout } : {}),
   };
 
   return JSON.stringify(payload, null, 2);
@@ -2995,6 +3000,7 @@ export function parseMagiaProjectFile(
     });
     const tb = parsed.titleBlock && typeof parsed.titleBlock === 'object' ? parsed.titleBlock : defaultTb;
     const junctions = Array.isArray(parsed.junctions) ? parsed.junctions : [];
+    const pcbLayout = parsePcbDocumentState(parsed.pcbLayout) ?? undefined;
 
     return {
       ok: true,
@@ -3015,6 +3021,7 @@ export function parseMagiaProjectFile(
         components,
         wires,
         junctions,
+        ...(pcbLayout ? { pcbLayout } : {}),
       },
     };
   } catch (err) {
@@ -3041,13 +3048,13 @@ export interface CanvasToolbarVisibility {
  * - En modo `kicad`: oculta por completo `Simular` y `Reset`, mostrando las herramientas del plano esquemático.
  */
 export function resolveCanvasToolbarConfig(
-  viewMode: 'simulator' | 'kicad',
+  viewMode: 'simulator' | 'kicad' | 'pcb',
 ): CanvasToolbarVisibility {
   const isSim = viewMode === 'simulator';
   return {
     showRunAndReset: isSim,
     showWireColorPalette: isSim,
-    showKiCadTools: !isSim,
+    showKiCadTools: viewMode === 'kicad',
     removedFromTopBar: ['Copiar', 'Pegar', 'Rotar'],
   };
 }
@@ -3119,7 +3126,7 @@ export function isMicrocontrollerComponent(def: ElectronicComponentDef | undefin
  * ÚNICAMENTE en modo `simulator` Y cuando existe al menos un microcontrolador en el lienzo.
  */
 export function shouldShowSerialConsole(
-  viewMode: 'simulator' | 'kicad',
+  viewMode: 'simulator' | 'kicad' | 'pcb',
   components: PlacedComponent[],
   catalogMap: Map<string, ElectronicComponentDef>,
 ): boolean {
