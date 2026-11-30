@@ -183,6 +183,20 @@ function paintPcbFaceTexture(params: {
     }
   }
 
+  // Agujeros de montaje M3
+  for (const mh of doc.mountingHoles || []) {
+    const mx = mh.xMm * pxPerMm;
+    const my = mh.yMm * pxPerMm;
+    ctx.fillStyle = finishColor;
+    ctx.beginPath();
+    ctx.arc(mx, my, (mh.padDiameterMm * pxPerMm) / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#05090D';
+    ctx.beginPath();
+    ctx.arc(mx, my, (mh.drillMm * pxPerMm) / 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   ctx.restore();
   return canvas;
 }

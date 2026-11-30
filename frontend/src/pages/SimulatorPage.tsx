@@ -95,6 +95,7 @@ import DeveloperBoardRoundedIcon from '@mui/icons-material/DeveloperBoardRounded
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { KiCadSchematicModal } from '../components/simulator/KiCadSchematicModal';
+import { renderHighResComponentArtwork } from '../components/simulator/HighResComponentArtwork';
 import { PcbEditorWorkspace } from '../components/pcb/PcbEditorWorkspace';
 import { syncSchematicToPcbState } from '../lib/pcb/pcbEngine';
 import { createDefaultPcbDocumentState, parsePcbDocumentState } from '../lib/pcb/pcbTypes';
@@ -2502,6 +2503,18 @@ const ComponentSvgNode: React.FC<ComponentSvgProps> = ({
     def.symbolType === 'seven_seg';
 
   const renderSymbolBody = () => {
+    const highResBody = renderHighResComponentArtwork({
+      comp,
+      def,
+      selected,
+      running,
+      builtinLedOn,
+      ledBrightness: ledB,
+      currentMa: evalState.componentCurrentsMa[comp.instanceId] ?? 0,
+      lightMode,
+    });
+    if (highResBody) return highResBody;
+
     switch (def.symbolType) {
       case 'mcu':
         return (
@@ -6837,6 +6850,9 @@ export const SimulatorPage: React.FC = () => {
                     catalogMap={catalogMap}
                     pcbState={pcbState}
                     onChangePcbState={setPcbState}
+                    onSavePcbToCloud={() => {
+                      void handleSaveCircuit();
+                    }}
                     projectName={kicadTitleBlock.title || kicadProjectName}
                     isCanvasLight={isCanvasLight}
                     onNotify={(msg) => setToastMsg(msg)}

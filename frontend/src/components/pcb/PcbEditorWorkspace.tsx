@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -7,6 +7,7 @@ import {
   Divider,
   FormControl,
   IconButton,
+  Menu,
   MenuItem,
   Paper,
   Select,
@@ -32,26 +33,41 @@ import CenterFocusStrongRoundedIcon from '@mui/icons-material/CenterFocusStrongR
 import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
+import FolderOpenRoundedIcon from '@mui/icons-material/FolderOpenRounded';
+import UndoRoundedIcon from '@mui/icons-material/UndoRounded';
+import RedoRoundedIcon from '@mui/icons-material/RedoRounded';
+import StraightenRoundedIcon from '@mui/icons-material/StraightenRounded';
+import TextFieldsRoundedIcon from '@mui/icons-material/TextFieldsRounded';
+import AdjustRoundedIcon from '@mui/icons-material/AdjustRounded';
 import type {
   CircuitWire,
   ElectronicComponentDef,
   PlacedComponent,
 } from '../../lib/electronicComponentsCatalog';
 import {
+  addCornerMountingHolesM3,
+  addMountingHole,
+  addSilkscreenText,
   addTrackSegmentsToPcb,
   autoRoutePcb,
   build45OrOrthoTracePoints,
   buildPadNetLookup,
   computePcbRatsnest,
+  createPcbHistoryState,
   extractPcbNetsFromSchematic,
   insertViaAndToggleLayer,
   isCopperLayerAllowed,
   normalizeActiveLayerForBoard,
+  pushPcbHistorySnapshot,
+  redoPcbHistory,
   runPcbDrc,
   snapMm,
+  undoPcbHistory,
 } from '../../lib/pcb/pcbEngine';
 import { getPcbPadWorldPositionMm, getSolderMaskHexPalette } from '../../lib/pcb/pcbFootprints';
-import { buildGerberZipBytes } from '../../lib/pcb/pcbGerberExporter';
+import { buildGerberZipBytes, generateKiCadPcbContent } from '../../lib/pcb/pcbGerberExporter';
+import { parseStandalonePcbFile, serializeStandalonePcbFile } from '../../lib/pcb/pcbTypes';
 import type {
   PcbActiveLayer,
   PcbCopperLayer,
@@ -60,7 +76,10 @@ import type {
   PcbLayerCount,
   PcbToolMode,
 } from '../../lib/pcb/pcbTypes';
-import { Pcb3DViewerModal } from './Pcb3DViewerModal';
+
+const Pcb3DViewerModal = lazy(() =>
+  import('./Pcb3DViewerModal').then((m) => ({ default: m.Pcb3DViewerModal })),
+);
 
 interface PcbEditorWorkspaceProps {
   components: PlacedComponent[];
@@ -68,6 +87,7 @@ interface PcbEditorWorkspaceProps {
   catalogMap: Map<string, ElectronicComponentDef>;
   pcbState: PcbDocumentState;
   onChangePcbState: (next: PcbDocumentState | ((prev: PcbDocumentState) => PcbDocumentState)) => void;
+  onSavePcbToCloud?: () => void;
   projectName?: string;
   isCanvasLight?: boolean;
   onNotify?: (msg: string) => void;
@@ -93,20 +113,59 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
   catalogMap,
   pcbState,
   onChangePcbState,
+  onSavePcbToCloud,
   projectName = 'MagIA_PCB',
   isCanvasLight = false,
   onNotify,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const pcbFileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeLayer, setActiveLayer] = useState<PcbActiveLayer>('B.Cu');
   const [toolMode, setToolMode] = useState<PcbToolMode>('select');
   const [trackWidthMm, setTrackWidthMm] = useState<number>(0.5);
   const [routeAngleMode, setRouteAngleMode] = useState<'45deg' | 'ortho'>('45deg');
 
+  // Historial Undo/Redo propio del Editor PCB
+  const [pcbHistory, setPcbHistory] = useState(() => createPcbHistoryState());
+  const [pcbSaveMenuAnchor, setPcbSaveMenuAnchor] = useState<HTMLElement | null>(null);
+
+  // Serigrafía libre y regla de medición
+  const [silkDraftText, setSilkDraftText] = useState<string>('MagIA v1.0');
+  const [measurePoints, setMeasurePoints] = useState<{
+    p1: { xMm: number; yMm: number };
+    p2: { xMm: number; yMm: number };
+  } | null>(null);
+
   // Selección y arrastre en mm
   const [selectedCompId, setSelectedCompId] = useState<string | null>(null);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [selectedViaId, setSelectedViaId] = useState<string | null>(null);
+  const [selectedHoleId, setSelectedHoleId] = useState<string | null>(null);
+  const [selectedSilkId, setSelectedSilkId] = useState<string | null>(null);
+
+  const commitPcbWithHistory = useCallback(
+    (updater: PcbDocumentState | ((prev: PcbDocumentState) => PcbDocumentState)) => {
+      setPcbHistory((h) => pushPcbHistorySnapshot(h, pcbState));
+      onChangePcbState(updater);
+    },
+    [pcbState, onChangePcbState],
+  );
+
+  const handlePcbUndo = useCallback(() => {
+    const res = undoPcbHistory(pcbHistory, pcbState);
+    if (!res.state) return;
+    setPcbHistory(res.history);
+    onChangePcbState(res.state);
+    onNotify?.('↩️ Deshacer aplicado en Diseño PCB.');
+  }, [pcbHistory, pcbState, onChangePcbState, onNotify]);
+
+  const handlePcbRedo = useCallback(() => {
+    const res = redoPcbHistory(pcbHistory, pcbState);
+    if (!res.state) return;
+    setPcbHistory(res.history);
+    onChangePcbState(res.state);
+    onNotify?.('↪️ Rehacer aplicado en Diseño PCB.');
+  }, [pcbHistory, pcbState, onChangePcbState, onNotify]);
 
   // Estado de trazado interactivo de pista
   const [routeStart, setRouteStart] = useState<{
@@ -199,7 +258,7 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
 
   const handleRotateSelected = useCallback(() => {
     if (!selectedCompId) return;
-    onChangePcbState((prev) => ({
+    commitPcbWithHistory((prev) => ({
       ...prev,
       placements: prev.placements.map((p) =>
         p.instanceId === selectedCompId
@@ -207,11 +266,11 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
           : p,
       ),
     }));
-  }, [selectedCompId, onChangePcbState]);
+  }, [selectedCompId, commitPcbWithHistory]);
 
   const handleDeleteSelectedItem = useCallback(() => {
     if (selectedTrackId) {
-      onChangePcbState((prev) => ({
+      commitPcbWithHistory((prev) => ({
         ...prev,
         tracks: prev.tracks.filter((t) => t.id !== selectedTrackId),
       }));
@@ -219,13 +278,29 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
       return;
     }
     if (selectedViaId) {
-      onChangePcbState((prev) => ({
+      commitPcbWithHistory((prev) => ({
         ...prev,
         vias: prev.vias.filter((v) => v.id !== selectedViaId),
       }));
       setSelectedViaId(null);
+      return;
     }
-  }, [selectedTrackId, selectedViaId, onChangePcbState]);
+    if (selectedHoleId) {
+      commitPcbWithHistory((prev) => ({
+        ...prev,
+        mountingHoles: (prev.mountingHoles || []).filter((h) => h.id !== selectedHoleId),
+      }));
+      setSelectedHoleId(null);
+      return;
+    }
+    if (selectedSilkId) {
+      commitPcbWithHistory((prev) => ({
+        ...prev,
+        silkscreen: prev.silkscreen.filter((s) => s.id !== selectedSilkId),
+      }));
+      setSelectedSilkId(null);
+    }
+  }, [selectedTrackId, selectedViaId, selectedHoleId, selectedSilkId, commitPcbWithHistory]);
 
   const handleLayerCountChange = (count: PcbLayerCount | null) => {
     if (!count) return;
@@ -273,14 +348,14 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
         onNotify?.(`⚠️ ${'reason' in viaRes ? viaRes.reason : 'No se pudo insertar la vía.'}`);
         return;
       }
-      onChangePcbState(viaRes.state);
+      commitPcbWithHistory(viaRes.state);
       setActiveLayer(viaRes.nextLayer);
       if (routeStart) {
         setRouteStart({ xMm: sx, yMm: sy, netName: targetNet });
       }
       onNotify?.(`🔘 Vía insertada en (${sx.toFixed(1)}, ${sy.toFixed(1)} mm) · Capa activa → ${viaRes.nextLayer}`);
     },
-    [activeLayer, routeStart, pcbState, routeAngleMode, trackWidthMm, onChangePcbState, onNotify],
+    [activeLayer, routeStart, pcbState, routeAngleMode, trackWidthMm, commitPcbWithHistory, onNotify],
   );
 
   // Atajos de teclado locales al modo PCB
@@ -289,15 +364,32 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handlePcbUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault();
+        handlePcbRedo();
+        return;
+      }
+
       if (e.key === 'Escape') {
         if (routeStart) {
           setRouteStart(null);
+        } else if (measurePoints) {
+          setMeasurePoints(null);
         } else {
           setToolMode('select');
         }
       } else if (e.key === 'w' || e.key === 'W') {
         e.preventDefault();
         setToolMode('route');
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        setToolMode('measure');
+        setRouteStart(null);
       } else if (e.key === 'v' || e.key === 'V') {
         e.preventDefault();
         if (routeStart && cursorMm) {
@@ -311,7 +403,7 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
           handleRotateSelected();
         }
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedTrackId || selectedViaId) {
+        if (selectedTrackId || selectedViaId || selectedHoleId || selectedSilkId) {
           e.preventDefault();
           handleDeleteSelectedItem();
         }
@@ -321,23 +413,92 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     routeStart,
+    measurePoints,
     cursorMm,
     selectedCompId,
     selectedTrackId,
     selectedViaId,
+    selectedHoleId,
+    selectedSilkId,
     handleInsertViaAtPoint,
     handleRotateSelected,
     handleDeleteSelectedItem,
+    handlePcbUndo,
+    handlePcbRedo,
   ]);
 
   const handleAutoRoute = () => {
-    const res = autoRoutePcb(pcbState, pcbNets, trackWidthMm);
-    onChangePcbState(res.state);
+    const res = autoRoutePcb(pcbState, pcbNets, trackWidthMm, true);
+    commitPcbWithHistory(res.state);
     onNotify?.(
       res.failedCount === 0
-        ? `⚡ Auto-Router completado: ${res.routedCount} conexiones trazadas (${pcbState.board.layerCount === 2 ? 'Top/Bottom + Vías' : '1 Cara B.Cu'}).`
+        ? `⚡ Auto-Router completado: ${res.routedCount} conexiones trazadas con Clases de Red (${pcbState.board.layerCount === 2 ? 'Top/Bottom + Vías' : '1 Cara B.Cu'}).`
         : `⚡ Auto-Router: ${res.routedCount} trazadas, ${res.failedCount} pendientes (ajusta separación o cambia a 2 Caras).`,
     );
+  };
+
+  const handleSavePcbLocalFile = () => {
+    const safeBase =
+      projectName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'diseno_pcb';
+    const content = serializeStandalonePcbFile({
+      name: projectName,
+      rev: 'Rev 1.0',
+      pcb: pcbState,
+    });
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeBase}.magia.pcb.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setPcbSaveMenuAnchor(null);
+    onNotify?.(
+      `💾 Diseño PCB guardado en PC (${safeBase}.magia.pcb.json · ${pcbState.placements.length} huellas, ${pcbState.tracks.length} pistas).`,
+    );
+  };
+
+  const handleImportPcbLocalFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = parseStandalonePcbFile(text);
+      if (!parsed.ok) {
+        onNotify?.(`⚠️ ${'error' in parsed ? parsed.error : 'Archivo PCB inválido.'}`);
+        return;
+      }
+      commitPcbWithHistory(parsed.data.pcb);
+      onNotify?.(
+        `📂 Diseño PCB "${parsed.data.name}" cargado (${parsed.data.pcb.placements.length} huellas, ${parsed.data.pcb.tracks.length} pistas).`,
+      );
+    } catch (err) {
+      onNotify?.(err instanceof Error ? `Error al abrir PCB: ${err.message}` : 'No se pudo leer el archivo PCB.');
+    }
+  };
+
+  const handleExportKiCadPcb = () => {
+    const safeBase =
+      projectName
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'MagIA_PCB';
+    const content = generateKiCadPcbContent(pcbState, safeBase);
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeBase}.kicad_pcb`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setPcbSaveMenuAnchor(null);
+    onNotify?.(`🔌 Archivo nativo KiCad 7/8 descargado (${safeBase}.kicad_pcb).`);
   };
 
   const handleVerifyDrc = () => {
@@ -409,6 +570,28 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
       return;
     }
 
+    if (toolMode === 'hole') {
+      commitPcbWithHistory((prev) => addMountingHole(prev, snapped.xMm, snapped.yMm, 3.2, 6.0, 'M3'));
+      onNotify?.(`🕳️ Taladro de montaje M3 colocado en (${snapped.xMm.toFixed(1)}, ${snapped.yMm.toFixed(1)} mm).`);
+      return;
+    }
+
+    if (toolMode === 'silk') {
+      const txt = silkDraftText.trim() || 'MagIA v1.0';
+      commitPcbWithHistory((prev) => addSilkscreenText(prev, snapped.xMm, snapped.yMm, txt));
+      onNotify?.(`🔤 Texto de serigrafía "${txt}" añadido en F.SilkS.`);
+      return;
+    }
+
+    if (toolMode === 'measure') {
+      if (!measurePoints || (measurePoints.p1.xMm !== measurePoints.p2.xMm || measurePoints.p1.yMm !== measurePoints.p2.yMm)) {
+        setMeasurePoints({ p1: snapped, p2: snapped });
+      } else {
+        setMeasurePoints({ p1: measurePoints.p1, p2: snapped });
+      }
+      return;
+    }
+
     if (toolMode === 'route') {
       const targetLayer: PcbCopperLayer = activeLayer === 'F.Cu' ? 'F.Cu' : 'B.Cu';
       if (!isCopperLayerAllowed(pcbState.board.layerCount, targetLayer)) {
@@ -440,7 +623,7 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
           onNotify?.(`⚠️ ${'reason' in res ? res.reason : 'No se pudo trazar la pista.'}`);
           return;
         }
-        onChangePcbState(res.state);
+        commitPcbWithHistory(res.state);
         // Si terminó sobre un pad distinto, cerrar la cadena; si no, continuar trazando desde aquí
         if (nearPad) {
           setRouteStart(null);
@@ -813,6 +996,85 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
               Auto-Rutear
             </Button>
 
+            <Tooltip title="Colocar taladro de montaje M3 (3.2 mm)" arrow>
+              <Button
+                size="small"
+                startIcon={<AdjustRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                onClick={() => {
+                  setToolMode('hole');
+                  setRouteStart(null);
+                }}
+                sx={activeToolSx(toolMode === 'hole')}
+              >
+                Taladro M3
+              </Button>
+            </Tooltip>
+
+            <Tooltip title="Añadir automáticamente 4 agujeros M3 simétricos en las esquinas de la placa" arrow>
+              <Button
+                size="small"
+                onClick={() => {
+                  commitPcbWithHistory((prev) => addCornerMountingHolesM3(prev, 4.0));
+                  onNotify?.('🕳️ 4 agujeros de montaje M3 colocados en esquinas.');
+                }}
+                sx={edaBtnSx}
+              >
+                4× M3
+              </Button>
+            </Tooltip>
+
+            <Button
+              size="small"
+              startIcon={<TextFieldsRoundedIcon sx={{ fontSize: '14px !important' }} />}
+              onClick={() => {
+                setToolMode('silk');
+                setActiveLayer('F.SilkS');
+                setRouteStart(null);
+              }}
+              sx={activeToolSx(toolMode === 'silk')}
+            >
+              Texto Silk
+            </Button>
+            {toolMode === 'silk' && (
+              <TextField
+                size="small"
+                value={silkDraftText}
+                onChange={(e) => setSilkDraftText(e.target.value)}
+                placeholder="Texto serigrafía..."
+                sx={{ width: 108, '& input': { py: 0.25, px: 0.6, fontSize: '0.69rem', fontFamily: 'monospace', color: '#FDE047' } }}
+              />
+            )}
+
+            <Button
+              size="small"
+              startIcon={<StraightenRoundedIcon sx={{ fontSize: '14px !important' }} />}
+              onClick={() => {
+                setToolMode('measure');
+                setRouteStart(null);
+                setMeasurePoints(null);
+              }}
+              sx={activeToolSx(toolMode === 'measure')}
+            >
+              Medir (M)
+            </Button>
+
+            <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.55)' }} />
+
+            <Tooltip title={`Deshacer PCB (Ctrl+Z · ${pcbHistory.undoStack.length})`} arrow>
+              <span>
+                <IconButton size="small" disabled={pcbHistory.undoStack.length === 0} onClick={handlePcbUndo} sx={{ color: '#CBD5E1', p: 0.3 }}>
+                  <UndoRoundedIcon sx={{ fontSize: 15 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title={`Rehacer PCB (Ctrl+Y · ${pcbHistory.redoStack.length})`} arrow>
+              <span>
+                <IconButton size="small" disabled={pcbHistory.redoStack.length === 0} onClick={handlePcbRedo} sx={{ color: '#CBD5E1', p: 0.3 }}>
+                  <RedoRoundedIcon sx={{ fontSize: 15 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+
             <Button
               size="small"
               startIcon={<VerifiedRoundedIcon sx={{ fontSize: '14px !important', color: drcResult && !drcResult.passed ? '#F87171' : '#34D399' }} />}
@@ -822,14 +1084,14 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
               Verificar DRC
             </Button>
 
-            {(selectedTrackId || selectedViaId) && (
+            {(selectedTrackId || selectedViaId || selectedHoleId || selectedSilkId) && (
               <Button
                 size="small"
                 startIcon={<DeleteOutlineRoundedIcon sx={{ fontSize: '14px !important', color: '#F87171' }} />}
                 onClick={handleDeleteSelectedItem}
                 sx={edaBtnSx}
               >
-                Borrar Pista/Vía
+                Borrar
               </Button>
             )}
 
@@ -837,7 +1099,7 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
               <Button
                 size="small"
                 onClick={() => {
-                  onChangePcbState((prev) => ({ ...prev, tracks: [], vias: [] }));
+                  commitPcbWithHistory((prev) => ({ ...prev, tracks: [], vias: [] }));
                   onNotify?.('🧹 Pistas y vías borradas (huellas intactas).');
                 }}
                 sx={edaBtnSx}
@@ -850,11 +1112,20 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
 
             <Button
               size="small"
+              startIcon={<SaveRoundedIcon sx={{ fontSize: '14px !important', color: '#34D399' }} />}
+              onClick={(e) => setPcbSaveMenuAnchor(e.currentTarget)}
+              sx={{ ...edaBtnSx, borderColor: 'rgba(52, 211, 153, 0.5)' }}
+            >
+              Guardar PCB ▾
+            </Button>
+
+            <Button
+              size="small"
               startIcon={<Inventory2RoundedIcon sx={{ fontSize: '14px !important', color: '#38BDF8' }} />}
               onClick={handleExportGerberZip}
               sx={edaBtnSx}
             >
-              Exportar Gerber (.zip)
+              Gerber (.zip)
             </Button>
 
             <Button
@@ -1292,6 +1563,105 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
             />
           )}
 
+          {/* Agujeros de montaje M3 */}
+          {(pcbState.mountingHoles || []).map((mh) => {
+            const isSel = selectedHoleId === mh.id;
+            return (
+              <g
+                key={mh.id}
+                style={{ cursor: 'pointer' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedHoleId(mh.id);
+                  setSelectedCompId(null);
+                  setSelectedTrackId(null);
+                  setSelectedViaId(null);
+                  setSelectedSilkId(null);
+                }}
+              >
+                <circle
+                  cx={mh.xMm}
+                  cy={mh.yMm}
+                  r={mh.padDiameterMm / 2}
+                  fill={isSel ? '#FACC15' : '#94A3B8'}
+                  stroke="#E2E8F0"
+                  strokeWidth={0.18}
+                />
+                <circle cx={mh.xMm} cy={mh.yMm} r={mh.drillMm / 2} fill="#050C12" />
+                {mh.label && (
+                  <text
+                    x={mh.xMm}
+                    y={mh.yMm - mh.padDiameterMm / 2 - 0.6}
+                    textAnchor="middle"
+                    fontSize={1.35}
+                    fontFamily="monospace"
+                    fontWeight="bold"
+                    fill="#FDE047"
+                  >
+                    {mh.label}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Textos libres de serigrafía F.SilkS */}
+          {pcbState.silkscreen.map((s) => {
+            if (s.kind !== 'text' || !s.text) return null;
+            const isSel = selectedSilkId === s.id;
+            return (
+              <text
+                key={s.id}
+                x={s.xMm}
+                y={s.yMm}
+                fontSize={2.0}
+                fontFamily="monospace"
+                fontWeight="bold"
+                fill={isSel ? '#00F5D4' : '#FDE047'}
+                style={{ cursor: 'pointer' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedSilkId(s.id);
+                  setSelectedCompId(null);
+                  setSelectedTrackId(null);
+                  setSelectedViaId(null);
+                  setSelectedHoleId(null);
+                }}
+              >
+                {s.text}
+              </text>
+            );
+          })}
+
+          {/* Regla de medición en vivo (mm y mils) */}
+          {measurePoints && (() => {
+            const p1 = measurePoints.p1;
+            const p2 =
+              toolMode === 'measure' &&
+              p1.xMm === measurePoints.p2.xMm &&
+              p1.yMm === measurePoints.p2.yMm &&
+              cursorMm
+                ? cursorMm
+                : measurePoints.p2;
+            const dx = Math.abs(p2.xMm - p1.xMm);
+            const dy = Math.abs(p2.yMm - p1.yMm);
+            const distMm = Math.hypot(dx, dy);
+            const distMil = distMm / 0.0254;
+            const mx = (p1.xMm + p2.xMm) / 2;
+            const my = (p1.yMm + p2.yMm) / 2;
+            return (
+              <g pointerEvents="none">
+                <line x1={p1.xMm} y1={p1.yMm} x2={p2.xMm} y2={p2.yMm} stroke="#00F5D4" strokeWidth={0.32} strokeDasharray="0.9 0.5" />
+                <circle cx={p1.xMm} cy={p1.yMm} r={0.65} fill="#00F5D4" />
+                <circle cx={p2.xMm} cy={p2.yMm} r={0.65} fill="#00F5D4" />
+                <rect x={mx - 12} y={my - 4.4} width={24} height={3.6} rx={0.7} fill="rgba(2, 16, 22, 0.92)" stroke="#00F5D4" strokeWidth={0.18} />
+                <text x={mx} y={my - 2.0} textAnchor="middle" fontSize={1.5} fontFamily="monospace" fontWeight="bold" fill="#00F5D4">
+                  {distMm.toFixed(2)} mm ({Math.round(distMil)} mil)
+                </text>
+              </g>
+            );
+          })()}
+
           {/* Marcador de violación DRC enfocada */}
           {focusedDrcPoint && (
             <circle
@@ -1326,23 +1696,92 @@ export const PcbEditorWorkspace: React.FC<PcbEditorWorkspaceProps> = ({
             Capa activa: <strong style={{ color: activeLayer === 'F.Cu' ? '#FCA5A5' : '#7DD3FC' }}>{activeLayer}</strong>
             {' · '}X: {cursorMm ? cursorMm.xMm.toFixed(2) : '0.00'} mm · Y: {cursorMm ? cursorMm.yMm.toFixed(2) : '0.00'} mm
             {routeStart ? ` · Trazando red "${routeStart.netName}" (V = Vía, Clic der. / Esc = Terminar)` : ''}
+            {toolMode === 'measure' ? ' · Regla activa: clic en 2 puntos para medir' : ''}
+            {toolMode === 'hole' ? ' · Taladro M3: clic sobre la placa para perforar' : ''}
+            {toolMode === 'silk' ? ` · Serigrafía: clic para colocar "${silkDraftText}"` : ''}
           </Typography>
         </Paper>
       </Box>
 
-      {/* VISOR 3D INTERACTIVO DE PRE-PRODUCCIÓN */}
-      <Pcb3DViewerModal
-        open={viewer3DOpen}
-        onClose={() => setViewer3DOpen(false)}
-        pcbState={pcbState}
-        onChangeBoardAppearance={(patch) =>
-          onChangePcbState((prev) => ({
-            ...prev,
-            board: { ...prev.board, ...patch },
-          }))
-        }
-        onNotify={onNotify}
+      {/* INPUT OCULTO PARA ABRIR DISEÑO PCB DESDE PC (.magia.pcb.json) */}
+      <input
+        ref={pcbFileInputRef}
+        type="file"
+        accept=".json,.pcb.json"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            void handleImportPcbLocalFile(f);
+            e.target.value = '';
+          }
+        }}
       />
+
+      {/* MENÚ GUARDAR / ABRIR / EXPORTAR DISEÑO PCB */}
+      <Menu
+        anchorEl={pcbSaveMenuAnchor}
+        open={Boolean(pcbSaveMenuAnchor)}
+        onClose={() => setPcbSaveMenuAnchor(null)}
+        PaperProps={{
+          sx: {
+            backgroundColor: '#04171A',
+            border: '1px solid rgba(0, 245, 212, 0.45)',
+            minWidth: 265,
+            color: '#E2E8F0',
+          },
+        }}
+      >
+        <MenuItem onClick={handleSavePcbLocalFile} sx={{ fontSize: '0.8rem', fontWeight: 700, gap: 1 }}>
+          <SaveRoundedIcon sx={{ fontSize: 16, color: '#00F5D4' }} />
+          💻 Guardar PCB en PC (.magia.pcb.json)
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setPcbSaveMenuAnchor(null);
+            pcbFileInputRef.current?.click();
+          }}
+          sx={{ fontSize: '0.8rem', fontWeight: 700, gap: 1 }}
+        >
+          <FolderOpenRoundedIcon sx={{ fontSize: 16, color: '#38BDF8' }} />
+          📂 Abrir PCB desde PC (.magia.pcb.json)
+        </MenuItem>
+        {onSavePcbToCloud && (
+          <MenuItem
+            onClick={() => {
+              setPcbSaveMenuAnchor(null);
+              onSavePcbToCloud();
+            }}
+            sx={{ fontSize: '0.8rem', fontWeight: 700, gap: 1 }}
+          >
+            <SaveRoundedIcon sx={{ fontSize: 16, color: '#34D399' }} />
+            ☁️ Guardar PCB en Proyecto / Nube
+          </MenuItem>
+        )}
+        <Divider sx={{ borderColor: 'rgba(51, 65, 85, 0.8)' }} />
+        <MenuItem onClick={handleExportKiCadPcb} sx={{ fontSize: '0.8rem', fontWeight: 700, gap: 1 }}>
+          <Inventory2RoundedIcon sx={{ fontSize: 16, color: '#FACC15' }} />
+          🔌 Exportar KiCad PCB (.kicad_pcb)
+        </MenuItem>
+      </Menu>
+
+      {/* VISOR 3D INTERACTIVO DE PRE-PRODUCCIÓN (CARGA DIFERIDA THREE.JS) */}
+      {viewer3DOpen && (
+        <Suspense fallback={null}>
+          <Pcb3DViewerModal
+            open={viewer3DOpen}
+            onClose={() => setViewer3DOpen(false)}
+            pcbState={pcbState}
+            onChangeBoardAppearance={(patch) =>
+              onChangePcbState((prev) => ({
+                ...prev,
+                board: { ...prev.board, ...patch },
+              }))
+            }
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
     </Box>
   );
 };

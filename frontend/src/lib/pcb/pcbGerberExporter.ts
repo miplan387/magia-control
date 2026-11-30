@@ -253,6 +253,12 @@ export function generateGerberLayer(
     }
   }
 
+  // Agujeros de montaje M3 (anillo de cobre/máscara)
+  for (const mh of doc.mountingHoles || []) {
+    const md = mh.padDiameterMm + maskExpand;
+    gw.flashPad(mh.xMm, toPcbY(mh.yMm, hMm), 'circle', md, md);
+  }
+
   // Pistas de cobre
   if (!isMask && (layer === 'B.Cu' || (layer === 'F.Cu' && doc.board.layerCount === 2))) {
     for (const trk of doc.tracks) {
@@ -292,6 +298,9 @@ export function generateExcellonDrillFile(
     for (const via of doc.vias) {
       pushHole(via.drillMm, via.xMm, via.yMm);
     }
+  }
+  for (const mh of doc.mountingHoles || []) {
+    pushHole(mh.drillMm, mh.xMm, mh.yMm);
   }
 
   const sortedDiams = Array.from(holesByDiameter.keys()).sort((a, b) => Number(a) - Number(b));
@@ -552,4 +561,112 @@ export { parsePcbDocumentState };
 // Re-exportación de utilidad para pruebas de huella
 export function getFootprintSummary(placed: PcbPlacedFootprint): string {
   return `${placed.refDes}:${placed.footprint.packageName}(${placed.footprint.pads.length}p)`;
+}
+
+/**
+ * Genera un archivo nativo KiCad 7/8 `.kicad_pcb` (S-Expression balanceado)
+ * con borde `Edge.Cuts`, pistas `F.Cu`/`B.Cu`, vías metalizadas, textos de serigrafía y huellas.
+ */
+export function generateKiCadPcbContent(
+  doc: PcbDocumentState,
+  projectName = 'MagIA_PCB',
+): string {
+  const esc = (s: string) => s.replace(/["\\]/g, '').trim() || 'Item';
+  const netNames = Array.from(
+    new Set([
+      '',
+      ...doc.tracks.map((t) => t.netName).filter(Boolean),
+      ...doc.vias.map((v) => v.netName).filter(Boolean),
+    ]),
+  );
+  const netIndex = new Map<string, number>();
+  netNames.forEach((n, idx) => netIndex.set(n, idx));
+
+  const lines: string[] = [
+    '(kicad_pcb',
+    '  (version 20240108)',
+    '  (generator "magia-control")',
+    '  (general',
+    `    (thickness ${doc.board.thicknessMm.toFixed(2)})`,
+    '  )',
+    '  (paper "A4")',
+    '  (title_block',
+    `    (title "${esc(projectName)}")`,
+    '    (company "MagIA-Control EDA")',
+    '  )',
+    '  (layers',
+    '    (0 "F.Cu" signal)',
+    '    (31 "B.Cu" signal)',
+    '    (36 "B.SilkS" user "B.Silkscreen")',
+    '    (37 "F.SilkS" user "F.Silkscreen")',
+    '    (38 "B.Mask" user)',
+    '    (39 "F.Mask" user)',
+    '    (44 "Edge.Cuts" user)',
+    '  )',
+  ];
+
+  netNames.forEach((n, idx) => {
+    lines.push(`  (net ${idx} "${esc(n)}")`);
+  });
+
+  // Borde de placa Edge.Cuts
+  lines.push(
+    `  (gr_rect (start 0 0) (end ${doc.board.widthMm.toFixed(2)} ${doc.board.heightMm.toFixed(2)}) (stroke (width 0.12) (type solid)) (fill none) (layer "Edge.Cuts"))`,
+  );
+
+  // Footprints colocados
+  for (const p of doc.placements) {
+    lines.push(`  (footprint "${esc(p.footprint.footprintId)}"`);
+    lines.push('    (layer "F.Cu")');
+    lines.push(`    (at ${p.xMm.toFixed(3)} ${p.yMm.toFixed(3)} ${p.rotation})`);
+    lines.push(`    (property "Reference" "${esc(p.refDes)}" (at 0 -3 0) (layer "F.SilkS"))`);
+    lines.push(`    (property "Value" "${esc(p.value || p.refDes)}" (at 0 3 0) (layer "F.Fab"))`);
+    for (const pad of p.footprint.pads) {
+      const kShape = pad.shape === 'rect' ? 'rect' : pad.shape === 'oval' ? 'oval' : 'circle';
+      lines.push(
+        `    (pad "${esc(pad.padNumber)}" thru_hole ${kShape} (at ${pad.relXMm.toFixed(3)} ${pad.relYMm.toFixed(3)}) (size ${pad.padWidthMm.toFixed(3)} ${pad.padHeightMm.toFixed(3)}) (drill ${pad.drillMm.toFixed(3)}) (layers "*.Cu" "*.Mask"))`,
+      );
+    }
+    lines.push('  )');
+  }
+
+  // Agujeros de montaje M3
+  for (const mh of doc.mountingHoles || []) {
+    lines.push('  (footprint "MountingHole:MountingHole_3.2mm_M3_Pad"');
+    lines.push('    (layer "F.Cu")');
+    lines.push(`    (at ${mh.xMm.toFixed(3)} ${mh.yMm.toFixed(3)})`);
+    lines.push(
+      `    (pad "1" thru_hole circle (at 0 0) (size ${mh.padDiameterMm.toFixed(3)} ${mh.padDiameterMm.toFixed(3)}) (drill ${mh.drillMm.toFixed(3)}) (layers "*.Cu" "*.Mask"))`,
+    );
+    lines.push('  )');
+  }
+
+  // Pistas de cobre
+  for (const t of doc.tracks) {
+    if (doc.board.layerCount === 1 && t.layer === 'F.Cu') continue;
+    const nId = netIndex.get(t.netName) ?? 0;
+    lines.push(
+      `  (segment (start ${t.x1Mm.toFixed(3)} ${t.y1Mm.toFixed(3)}) (end ${t.x2Mm.toFixed(3)} ${t.y2Mm.toFixed(3)}) (width ${t.widthMm.toFixed(3)}) (layer "${t.layer}") (net ${nId}))`,
+    );
+  }
+
+  // Vías metalizadas
+  if (doc.board.layerCount === 2) {
+    for (const v of doc.vias) {
+      const nId = netIndex.get(v.netName) ?? 0;
+      lines.push(
+        `  (via (at ${v.xMm.toFixed(3)} ${v.yMm.toFixed(3)}) (size ${v.padDiameterMm.toFixed(3)}) (drill ${v.drillMm.toFixed(3)}) (layers "F.Cu" "B.Cu") (net ${nId}))`,
+      );
+    }
+  }
+
+  // Textos de serigrafía
+  for (const s of doc.silkscreen) {
+    if (s.kind === 'text' && s.text) {
+      lines.push(`  (gr_text "${esc(s.text)}" (at ${s.xMm.toFixed(3)} ${s.yMm.toFixed(3)}) (layer "F.SilkS"))`);
+    }
+  }
+
+  lines.push(')', '');
+  return lines.join('\n');
 }

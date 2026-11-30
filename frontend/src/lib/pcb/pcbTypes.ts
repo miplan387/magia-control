@@ -5,7 +5,7 @@
 export type PcbLayerCount = 1 | 2;
 export type PcbCopperLayer = 'F.Cu' | 'B.Cu';
 export type PcbActiveLayer = 'F.Cu' | 'B.Cu' | 'F.SilkS' | 'Edge.Cuts';
-export type PcbToolMode = 'select' | 'route' | 'via' | 'silk' | 'edge';
+export type PcbToolMode = 'select' | 'route' | 'via' | 'silk' | 'hole' | 'measure' | 'edge';
 export type PcbSolderMaskColor = 'green' | 'blue' | 'black' | 'red' | 'white';
 export type PcbSurfaceFinish = 'HASL' | 'ENIG';
 export type PcbPadShape = 'circle' | 'rect' | 'oval';
@@ -114,6 +114,15 @@ export interface PcbSilkscreenItem {
   text?: string;
 }
 
+export interface PcbMountingHole {
+  id: string;
+  xMm: number;
+  yMm: number;
+  drillMm: number;
+  padDiameterMm: number;
+  label?: string;
+}
+
 export interface PcbGndPourConfig {
   enabled: boolean;
   layer: PcbCopperLayer;
@@ -180,7 +189,17 @@ export interface PcbDocumentState {
   tracks: PcbTrackSegment[];
   vias: PcbVia[];
   silkscreen: PcbSilkscreenItem[];
+  mountingHoles?: PcbMountingHole[];
   gndPour: PcbGndPourConfig;
+}
+
+export interface PcbStandaloneProjectFile {
+  format: 'MagIA-Control-PCB';
+  version: 1;
+  name: string;
+  rev: string;
+  savedAt: string;
+  pcb: PcbDocumentState;
 }
 
 export function createDefaultPcbBoardSpec(): PcbBoardSpec {
@@ -204,6 +223,7 @@ export function createDefaultPcbDocumentState(): PcbDocumentState {
     tracks: [],
     vias: [],
     silkscreen: [],
+    mountingHoles: [],
     gndPour: {
       enabled: false,
       layer: 'B.Cu',
@@ -241,6 +261,7 @@ export function parsePcbDocumentState(raw: unknown): PcbDocumentState | null {
     tracks: Array.isArray(obj.tracks) ? obj.tracks : [],
     vias: Array.isArray(obj.vias) ? obj.vias : [],
     silkscreen: Array.isArray(obj.silkscreen) ? obj.silkscreen : [],
+    mountingHoles: Array.isArray(obj.mountingHoles) ? obj.mountingHoles : [],
     gndPour:
       obj.gndPour && typeof obj.gndPour === 'object'
         ? {
@@ -251,4 +272,72 @@ export function parsePcbDocumentState(raw: unknown): PcbDocumentState | null {
           }
         : { enabled: false, layer: 'B.Cu', clearanceMm: 0.3, netName: 'GND' },
   };
+}
+
+export function serializeStandalonePcbFile(params: {
+  name: string;
+  rev?: string;
+  pcb: PcbDocumentState;
+}): string {
+  const payload: PcbStandaloneProjectFile = {
+    format: 'MagIA-Control-PCB',
+    version: 1,
+    name: (params.name || 'Diseno_PCB').trim().slice(0, 72) || 'Diseno_PCB',
+    rev: (params.rev || 'Rev 1.0').trim().slice(0, 24) || 'Rev 1.0',
+    savedAt: new Date().toISOString(),
+    pcb: params.pcb,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseStandalonePcbFile(
+  rawJson: string,
+): { ok: true; data: PcbStandaloneProjectFile } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(rawJson) as Partial<PcbStandaloneProjectFile> & { pcbLayout?: unknown };
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, error: 'Estructura JSON de PCB inválida.' };
+    }
+    if (parsed.format === 'MagIA-Control-PCB' && parsed.pcb) {
+      const cleanPcb = parsePcbDocumentState(parsed.pcb);
+      if (!cleanPcb) return { ok: false, error: 'El bloque pcb del archivo está corrupto.' };
+      return {
+        ok: true,
+        data: {
+          format: 'MagIA-Control-PCB',
+          version: 1,
+          name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : 'PCB Importado',
+          rev: typeof parsed.rev === 'string' && parsed.rev.trim() ? parsed.rev.trim() : 'Rev 1.0',
+          savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
+          pcb: cleanPcb,
+        },
+      };
+    }
+    // Compatibilidad cruzada: también acepta .magia.json si contiene `pcbLayout`
+    if (parsed.pcbLayout) {
+      const cleanPcb = parsePcbDocumentState(parsed.pcbLayout);
+      if (cleanPcb) {
+        return {
+          ok: true,
+          data: {
+            format: 'MagIA-Control-PCB',
+            version: 1,
+            name: typeof parsed.name === 'string' ? parsed.name : 'PCB desde .magia.json',
+            rev: 'Rev 1.0',
+            savedAt: new Date().toISOString(),
+            pcb: cleanPcb,
+          },
+        };
+      }
+    }
+    return {
+      ok: false,
+      error: 'Archivo no reconocido. Selecciona un archivo .magia.pcb.json o .magia.json con diseño PCB.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `Error al leer archivo PCB: ${err.message}` : 'JSON inválido.',
+    };
+  }
 }

@@ -5,20 +5,28 @@ import {
   parseMagiaProjectFile,
   serializeMagiaProjectFile,
   shouldShowSerialConsole,
+  validateSExpressionBalance,
 } from '../kicadExporter';
 import {
   buildPcb3DSceneDescriptor,
   compute3DCameraPose,
 } from '../pcb/pcb3DGeometry';
 import {
+  addCornerMountingHolesM3,
+  addSilkscreenText,
   addTrackSegmentsToPcb,
   autoRoutePcb,
   build45OrOrthoTracePoints,
   computePcbRatsnest,
+  createPcbHistoryState,
   extractPcbNetsFromSchematic,
+  getNetClassTrackWidthMm,
   insertViaAndToggleLayer,
+  pushPcbHistorySnapshot,
+  redoPcbHistory,
   runPcbDrc,
   syncSchematicToPcbState,
+  undoPcbHistory,
 } from '../pcb/pcbEngine';
 import {
   getPcbPadWorldPositionMm,
@@ -29,9 +37,14 @@ import {
   buildGerberZipBytes,
   generateExcellonDrillFile,
   generateGerberLayer,
+  generateKiCadPcbContent,
   generatePickAndPlaceCsv,
 } from '../pcb/pcbGerberExporter';
-import { createDefaultPcbDocumentState } from '../pcb/pcbTypes';
+import {
+  createDefaultPcbDocumentState,
+  parseStandalonePcbFile,
+  serializeStandalonePcbFile,
+} from '../pcb/pcbTypes';
 
 function assertEqual<T>(actual: T, expected: T, msg?: string): void {
   if (actual !== expected) {
@@ -395,6 +408,122 @@ export function runAllPcbEditorTests(): { passed: number; total: number; details
         assertEqual(parsed.data.pcbLayout!.board.finish, 'ENIG', 'Acabado ENIG preservado en .magia.json');
         assertEqual(parsed.data.pcbLayout!.placements.length, 2, 'Huellas PCB preservadas en .magia.json');
         assertEqual(parsed.data.pcbLayout!.tracks.length, pcb.tracks.length, 'Pistas PCB preservadas en .magia.json');
+      },
+    },
+
+    // =========================================================================
+    // TEST 7: Historial Undo/Redo PCB y Guardado/Apertura .magia.pcb.json
+    // =========================================================================
+    {
+      name: 'Test 7 — Historial Undo/Redo PCB y persistencia dedicada .magia.pcb.json (mountingHoles, silkscreen, tracks y vias)',
+      fn: () => {
+        const catalog = buildCatalogMap();
+        const comps: PlacedComponent[] = [
+          { instanceId: 'r1', defId: 'passive_resistor', label: 'R1', x: 100, y: 100, rotation: 0, params: { resistanceOhm: 470 } },
+          { instanceId: 'led1', defId: 'disp_led_red', label: 'LED1', x: 260, y: 100, rotation: 0, params: { color: '#EF4444' } },
+        ];
+        const wires: CircuitWire[] = [
+          { id: 'w1', fromCompId: 'r1', fromPinId: 'P2', toCompId: 'led1', toPinId: 'A', color: '#EF4444' },
+        ];
+        const nets = extractPcbNetsFromSchematic(comps, wires, catalog);
+        const doc0 = syncSchematicToPcbState(createDefaultPcbDocumentState(), comps, wires, catalog);
+
+        let history = createPcbHistoryState();
+        // Paso 1: agregar 4 taladros M3
+        history = pushPcbHistorySnapshot(history, doc0);
+        const doc1 = addCornerMountingHolesM3(doc0, 4.0);
+        assertEqual(doc1.mountingHoles?.length ?? 0, 4, 'doc1 tiene 4 taladros M3');
+
+        // Paso 2: agregar texto en serigrafía + auto-ruteo
+        history = pushPcbHistorySnapshot(history, doc1);
+        const doc2 = autoRoutePcb(addSilkscreenText(doc1, 20, 12, 'MAGIA REV 2.0'), nets, 0.35).state;
+        assertEqual(doc2.silkscreen.length, 1, 'doc2 incluye 1 texto de serigrafía');
+        assertOk(doc2.tracks.length > 0, 'doc2 incluye pistas auto-ruteadas');
+
+        // Undo -> regresa a doc1 (sin serigrafía ni pistas, aún con 4 M3)
+        const u1 = undoPcbHistory(history, doc2);
+        assertOk(u1.state !== null, 'Primer Undo restaura estado anterior');
+        assertEqual(u1.state!.silkscreen.length, 0, 'Primer Undo elimina texto de serigrafía');
+        assertEqual(u1.state!.mountingHoles?.length ?? 0, 4, 'Primer Undo conserva los 4 taladros M3');
+
+        // Undo 2 -> regresa a doc0 (0 M3)
+        const u2 = undoPcbHistory(u1.history, u1.state!);
+        assertOk(u2.state !== null, 'Segundo Undo restaura doc0');
+        assertEqual(u2.state!.mountingHoles?.length ?? 0, 0, 'Segundo Undo vuelve a 0 taladros M3');
+
+        // Redo -> vuelve a doc1 y luego doc2
+        const r1 = redoPcbHistory(u2.history, u2.state!);
+        assertEqual(r1.state!.mountingHoles?.length ?? 0, 4, 'Primer Redo restaura 4 taladros M3');
+        const r2 = redoPcbHistory(r1.history, r1.state!);
+        assertEqual(r2.state!.silkscreen.length, 1, 'Segundo Redo restaura texto de serigrafía');
+        assertEqual(r2.state!.tracks.length, doc2.tracks.length, 'Segundo Redo restaura pistas');
+
+        // Serialización y deserialización dedicada .magia.pcb.json
+        const rawPcbFile = serializeStandalonePcbFile({
+          name: 'Placa_Sensor_ESP32',
+          rev: 'Rev 2.0',
+          pcb: doc2,
+        });
+        const parsedPcb = parseStandalonePcbFile(rawPcbFile);
+        assertOk(parsedPcb.ok, '.magia.pcb.json parseado correctamente');
+        if (!parsedPcb.ok) throw new Error('error' in parsedPcb ? parsedPcb.error : 'Error parse PCB');
+        assertEqual(parsedPcb.data.name, 'Placa_Sensor_ESP32', 'Nombre preservado en .magia.pcb.json');
+        assertEqual(parsedPcb.data.rev, 'Rev 2.0', 'Revisión preservada en .magia.pcb.json');
+        assertEqual(parsedPcb.data.pcb.mountingHoles?.length ?? 0, 4, '4 taladros M3 preservados en .magia.pcb.json');
+        assertEqual(parsedPcb.data.pcb.silkscreen.length, 1, 'Serigrafía preservada en .magia.pcb.json');
+        assertEqual(parsedPcb.data.pcb.tracks.length, doc2.tracks.length, 'Pistas preservadas en .magia.pcb.json');
+      },
+    },
+
+    // =========================================================================
+    // TEST 8: Taladros 4x M3 en Excellon, Net Classes automáticas y .kicad_pcb S-Expression
+    // =========================================================================
+    {
+      name: 'Test 8 — 4× M3 en Excellon (3.200 mm), Net Classes automáticas (0.80 mm potencia vs 0.35 mm señal) y .kicad_pcb balanceado',
+      fn: () => {
+        const catalog = buildCatalogMap();
+        const comps: PlacedComponent[] = [
+          { instanceId: 'bt1', defId: 'source_battery', label: 'BT1', x: 80, y: 120, rotation: 0, params: { voltageV: 5 } },
+          { instanceId: 'r1', defId: 'passive_resistor', label: 'R1', x: 240, y: 120, rotation: 0, params: { resistanceOhm: 330 } },
+          { instanceId: 'led1', defId: 'disp_led_red', label: 'LED1', x: 400, y: 120, rotation: 0, params: { color: '#EF4444' } },
+          { instanceId: 'gnd1', defId: 'source_gnd', label: 'GND1', x: 80, y: 240, rotation: 0, params: {} },
+          { instanceId: 'gnd2', defId: 'source_gnd', label: 'GND2', x: 400, y: 240, rotation: 0, params: {} },
+        ];
+        const wires: CircuitWire[] = [
+          { id: 'w1', fromCompId: 'bt1', fromPinId: 'POS', toCompId: 'r1', toPinId: 'P1', color: '#EF4444' },
+          { id: 'w2', fromCompId: 'r1', fromPinId: 'P2', toCompId: 'led1', toPinId: 'A', color: '#F59E0B' },
+          { id: 'w3', fromCompId: 'bt1', fromPinId: 'NEG', toCompId: 'gnd1', toPinId: 'GND', color: '#1E293B' },
+          { id: 'w4', fromCompId: 'led1', fromPinId: 'K', toCompId: 'gnd2', toPinId: 'GND', color: '#1E293B' },
+        ];
+
+        // 1) Validación unitaria de Net Classes
+        assertEqual(getNetClassTrackWidthMm('GND', 0.35, 0.8), 0.8, 'Red GND usa ancho de potencia 0.80 mm');
+        assertEqual(getNetClassTrackWidthMm('VCC', 0.35, 0.8), 0.8, 'Red VCC usa ancho de potencia 0.80 mm');
+        assertEqual(getNetClassTrackWidthMm('Net-(R1-P2)', 0.35, 0.8), 0.35, 'Red de señal usa ancho 0.35 mm');
+
+        // 2) Auto-Router con Net Classes + 4× M3 + serigrafía
+        const nets = extractPcbNetsFromSchematic(comps, wires, catalog);
+        let pcb = syncSchematicToPcbState(createDefaultPcbDocumentState(), comps, wires, catalog);
+        pcb = addCornerMountingHolesM3(pcb, 4.0);
+        pcb = addSilkscreenText(pcb, 30, 8, 'MAGIA PCB');
+        pcb = autoRoutePcb(pcb, nets, 0.35, true).state;
+
+        const gndTracks = pcb.tracks.filter((t) => t.netName === 'GND');
+        const signalTracks = pcb.tracks.filter((t) => t.netName !== 'GND');
+        assertOk(gndTracks.length > 0 && gndTracks.every((t) => t.widthMm === 0.8), 'Pistas GND auto-ruteadas con 0.80 mm');
+        assertOk(signalTracks.length > 0 && signalTracks.every((t) => t.widthMm === 0.35), 'Pistas de señal auto-ruteadas con 0.35 mm');
+
+        // 3) Excellon .drl debe incluir herramienta 3.200 mm para los 4 taladros M3
+        const drl = generateExcellonDrillFile(pcb, 'Placa_M3');
+        assertOk(drl.includes('C3.200'), 'Archivo Excellon declara broca de 3.200 mm para taladros M3');
+
+        // 4) Exportación nativa .kicad_pcb con S-Expression balanceada
+        const kicadPcb = generateKiCadPcbContent(pcb, 'Placa_M3');
+        assertOk(kicadPcb.startsWith('(kicad_pcb'), 'Archivo .kicad_pcb inicia con (kicad_pcb ...)');
+        assertOk(kicadPcb.includes('(footprint "MountingHole:MountingHole_3.2mm_M3_Pad"'), 'Incluye footprints MountingHole M3');
+        assertOk(kicadPcb.includes('(gr_text "MAGIA PCB"'), 'Incluye texto de serigrafía F.SilkS');
+        const balance = validateSExpressionBalance(kicadPcb);
+        assertEqual(balance.balanced, true, `S-Expression .kicad_pcb debe estar balanceada (balance=${balance.depth})`);
       },
     },
   ];

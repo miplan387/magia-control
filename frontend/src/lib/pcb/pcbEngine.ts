@@ -20,10 +20,12 @@ import type {
   PcbDocumentState,
   PcbDrcViolation,
   PcbLayerCount,
+  PcbMountingHole,
   PcbNetConnection,
   PcbNetPadRef,
   PcbPlacedFootprint,
   PcbRatsnestLine,
+  PcbSilkscreenItem,
   PcbTrackSegment,
   PcbVia,
 } from './pcbTypes';
@@ -701,12 +703,31 @@ export function insertViaAndToggleLayer(
 }
 
 // =============================================================================
-// 5. ENRUTADOR AUTOMÁTICO ASISTIDO (A* SOBRE REJILLA EN 1 O 2 CARAS CON VÍAS)
+// 5. CLASES DE RED (NET CLASSES), AUTO-ROUTER A*, AGUJEROS M3, SERIGRAFÍA E HISTORIAL
 // =============================================================================
+const POWER_NET_REGEX = /^(gnd|vcc|vdd|vss|vin|vout|vbat|\+?3\.?3v|\+?5v|\+?12v|\+?9v)$/i;
+
+/**
+ * Resuelve el ancho de pista recomendado por Clase de Red (Net Class):
+ * Redes de potencia/masa (`GND`, `VCC`, `+5V`, `+3.3V`, `+12V`) -> `0.80 mm` por defecto;
+ * Redes de señal -> `signalWidthMm`.
+ */
+export function getNetClassTrackWidthMm(
+  netName: string,
+  signalWidthMm = 0.35,
+  powerWidthMm = 0.8,
+): number {
+  if (POWER_NET_REGEX.test(netName.trim())) {
+    return Math.max(signalWidthMm, powerWidthMm);
+  }
+  return signalWidthMm;
+}
+
 export function autoRoutePcb(
   doc: PcbDocumentState,
   nets: PcbNetConnection[],
   trackWidthMm = 0.4,
+  useNetClasses = true,
 ): {
   state: PcbDocumentState;
   routedCount: number;
@@ -906,6 +927,9 @@ export function autoRoutePcb(
 
     const commitSeg = (a: { li: number; xMm: number; yMm: number }, b: { xMm: number; yMm: number }) => {
       if (Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm) < 0.05) return;
+      const resolvedWidth = useNetClasses
+        ? getNetClassTrackWidthMm(wire.netName, trackWidthMm, 0.8)
+        : trackWidthMm;
       const trk: PcbTrackSegment = {
         id: `auto_${Date.now().toString(36)}_${nextTracks.length}_${Math.random().toString(36).slice(2, 5)}`,
         netName: wire.netName,
@@ -914,7 +938,7 @@ export function autoRoutePcb(
         y1Mm: a.yMm,
         x2Mm: b.xMm,
         y2Mm: b.yMm,
-        widthMm: trackWidthMm,
+        widthMm: resolvedWidth,
       };
       nextTracks.push(trk);
       markSegment(trk);
@@ -1129,5 +1153,127 @@ export function runPcbDrc(
     errorCount,
     warningCount,
     violations,
+  };
+}
+
+// =============================================================================
+// 7. AGUJEROS DE MONTAJE M3, SERIGRAFÍA LIBRE E HISTORIAL UNDO/REDO PCB
+// =============================================================================
+export function addMountingHole(
+  doc: PcbDocumentState,
+  xMm: number,
+  yMm: number,
+  drillMm = 3.2,
+  padDiameterMm = 6.0,
+  label = 'M3',
+): PcbDocumentState {
+  const existing = doc.mountingHoles || [];
+  const hole: PcbMountingHole = {
+    id: `mh_${Date.now().toString(36)}_${existing.length + 1}_${Math.random().toString(36).slice(2, 5)}`,
+    xMm: r3(xMm),
+    yMm: r3(yMm),
+    drillMm,
+    padDiameterMm,
+    label,
+  };
+  return {
+    ...doc,
+    mountingHoles: [...existing, hole],
+  };
+}
+
+export function addCornerMountingHolesM3(doc: PcbDocumentState, insetMm = 4.0): PcbDocumentState {
+  const w = doc.board.widthMm;
+  const h = doc.board.heightMm;
+  const m = Math.max(3.5, Math.min(insetMm, Math.min(w, h) / 4));
+  const corners: Array<[number, number, string]> = [
+    [m, m, 'H1'],
+    [w - m, m, 'H2'],
+    [w - m, h - m, 'H3'],
+    [m, h - m, 'H4'],
+  ];
+  let next = doc;
+  for (const [cx, cy, lbl] of corners) {
+    const already = (next.mountingHoles || []).some((mh) => Math.hypot(mh.xMm - cx, mh.yMm - cy) < 2.0);
+    if (!already) {
+      next = addMountingHole(next, cx, cy, 3.2, 6.0, lbl);
+    }
+  }
+  return next;
+}
+
+export function addSilkscreenText(
+  doc: PcbDocumentState,
+  xMm: number,
+  yMm: number,
+  text: string,
+): PcbDocumentState {
+  const clean = text.trim().slice(0, 36);
+  if (!clean) return doc;
+  const item: PcbSilkscreenItem = {
+    id: `silk_${Date.now().toString(36)}_${doc.silkscreen.length + 1}`,
+    layer: 'F.SilkS',
+    kind: 'text',
+    xMm: r3(xMm),
+    yMm: r3(yMm),
+    text: clean,
+  };
+  return {
+    ...doc,
+    silkscreen: [...doc.silkscreen, item],
+  };
+}
+
+export interface PcbHistoryState {
+  undoStack: PcbDocumentState[];
+  redoStack: PcbDocumentState[];
+}
+
+function clonePcbDoc(doc: PcbDocumentState): PcbDocumentState {
+  return JSON.parse(JSON.stringify(doc)) as PcbDocumentState;
+}
+
+export function createPcbHistoryState(): PcbHistoryState {
+  return { undoStack: [], redoStack: [] };
+}
+
+export function pushPcbHistorySnapshot(
+  history: PcbHistoryState,
+  current: PcbDocumentState,
+  maxSteps = 40,
+): PcbHistoryState {
+  return {
+    undoStack: [...history.undoStack.slice(-(maxSteps - 1)), clonePcbDoc(current)],
+    redoStack: [],
+  };
+}
+
+export function undoPcbHistory(
+  history: PcbHistoryState,
+  current: PcbDocumentState,
+): { history: PcbHistoryState; state: PcbDocumentState | null } {
+  if (history.undoStack.length === 0) return { history, state: null };
+  const prev = history.undoStack[history.undoStack.length - 1];
+  return {
+    history: {
+      undoStack: history.undoStack.slice(0, -1),
+      redoStack: [...history.redoStack, clonePcbDoc(current)],
+    },
+    state: clonePcbDoc(prev),
+  };
+}
+
+export function redoPcbHistory(
+  history: PcbHistoryState,
+  current: PcbDocumentState,
+): { history: PcbHistoryState; state: PcbDocumentState | null } {
+  if (history.redoStack.length === 0) return { history, state: null };
+  const next = history.redoStack[history.redoStack.length - 1];
+  return {
+    history: {
+      undoStack: [...history.undoStack, clonePcbDoc(current)],
+      redoStack: history.redoStack.slice(0, -1),
+    },
+    state: clonePcbDoc(next),
   };
 }
