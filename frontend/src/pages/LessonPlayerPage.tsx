@@ -48,7 +48,9 @@ import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import RestartAltRoundedIcon from '@mui/icons-material/RestartAltRounded';
 import RocketLaunchRoundedIcon from '@mui/icons-material/RocketLaunchRounded';
 import LightbulbRoundedIcon from '@mui/icons-material/LightbulbRounded';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import { useNavigate, useParams } from 'react-router-dom';
+import { AdminLessonManagerModal } from '../components/academy/AdminLessonManagerModal';
 import { academyApi, projectsApi } from '../lib/api';
 import type {
   CourseDefinition,
@@ -178,6 +180,20 @@ export const LessonPlayerPage: React.FC = () => {
   const [newBadges, setNewBadges] = useState<StudentBadge[]>([]);
   const [muted, setMuted] = useState(soundFx.isMuted());
   const [snackbar, setSnackbar] = useState('');
+  const [adminEditOpen, setAdminEditOpen] = useState(false);
+  const [masteredBlocks, setMasteredBlocks] = useState<number[]>([]);
+  const isAdmin = user?.role === 'admin';
+
+  const reloadCurrentCourse = async (targetLessonId = lessonId) => {
+    try {
+      const freshCourse = await academyApi.getCourse(courseId);
+      setCourse(freshCourse);
+      const found = freshCourse.lessons.find((l) => l.id === targetLessonId) || freshCourse.lessons[0] || null;
+      setLesson(found);
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -188,6 +204,7 @@ export const LessonPlayerPage: React.FC = () => {
     setComboStreak(0);
     setHearts(5);
     setBonusXp(0);
+    setMasteredBlocks([]);
 
     Promise.all([
       academyApi.getCourse(courseId),
@@ -226,6 +243,23 @@ export const LessonPlayerPage: React.FC = () => {
       .finally(() => setLoading(false));
   }, [courseId, lessonId, isAuthenticated]);
 
+  // Atajos de teclado ágiles estilo Duolingo en Paso 3 (Quiz): teclas 1-4 seleccionan opción
+  useEffect(() => {
+    if (activeTab !== 'quiz' || adminEditOpen || checked || !lesson) return;
+    const q = lesson.questions[qIndex];
+    if (!q) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const num = Number(e.key);
+      if (num >= 1 && num <= q.options.length) {
+        setSelectedOpt(num - 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, adminEditOpen, checked, lesson, qIndex]);
+
   if (loading || !course || !lesson) {
     return (
       <Box
@@ -261,7 +295,7 @@ export const LessonPlayerPage: React.FC = () => {
 
   const currentLessonIndex = course.lessons.findIndex((l) => l.id === lesson.id);
   const prevLesson = currentLessonIndex > 0 ? course.lessons[currentLessonIndex - 1] : null;
-  const isCurrentLessonLocked = Boolean(prevLesson && !isLessonApproved(prevLesson.id));
+  const isCurrentLessonLocked = Boolean(!isAdmin && prevLesson && !isLessonApproved(prevLesson.id));
   const nextLesson =
     currentLessonIndex >= 0 && currentLessonIndex + 1 < course.lessons.length
       ? course.lessons[currentLessonIndex + 1]
@@ -810,15 +844,66 @@ export const LessonPlayerPage: React.FC = () => {
                       </ToggleButton>
                     </ToggleButtonGroup>
                     <Chip label={`+${lesson.xpReward} XP`} color="secondary" size="small" sx={{ fontWeight: 800 }} />
+                    {isAdmin && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="secondary"
+                        startIcon={<EditRoundedIcon />}
+                        onClick={() => setAdminEditOpen(true)}
+                        sx={{ fontWeight: 800, py: 0.25 }}
+                      >
+                        Editar Lección
+                      </Button>
+                    )}
                   </Box>
                 </Box>
 
                 <Typography variant="h4" fontWeight={900} gutterBottom>
                   {lesson.title}
                 </Typography>
-                <Typography variant="body1" color="text.secondary" sx={{ maxWidth: 760 }}>
+                <Typography variant="body1" color="text.secondary" sx={{ maxWidth: 760, mb: 1.5 }}>
                   {lesson.summary}
                 </Typography>
+
+                {/* Barra de progreso gamificada de la sesión actual */}
+                {(() => {
+                  const theoryPct =
+                    lesson.theoryBlocks.length > 0
+                      ? masteredBlocks.length / lesson.theoryBlocks.length
+                      : 1;
+                  const sessionProgress =
+                    activeTab === 'finished'
+                      ? 100
+                      : activeTab === 'quiz'
+                        ? Math.round(
+                            60 +
+                              ((qIndex + (checked ? 1 : 0)) / Math.max(1, lesson.questions.length)) * 40,
+                          )
+                        : activeTab === 'lab'
+                          ? 55
+                          : Math.round(10 + theoryPct * 35);
+                  return (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                      <LinearProgress
+                        variant="determinate"
+                        value={sessionProgress}
+                        sx={{
+                          flex: 1,
+                          height: 8,
+                          borderRadius: 4,
+                          backgroundColor: 'rgba(0, 245, 212, 0.14)',
+                          '& .MuiLinearProgress-bar': {
+                            background: 'linear-gradient(90deg, #00F5D4, #00FF87)',
+                          },
+                        }}
+                      />
+                      <Typography variant="caption" fontWeight={900} color="primary">
+                        {sessionProgress}%
+                      </Typography>
+                    </Box>
+                  );
+                })()}
               </Paper>
 
               {isCurrentLessonLocked ? (
@@ -940,15 +1025,27 @@ export const LessonPlayerPage: React.FC = () => {
                     <strong>Enfoque {tierMeta.label}:</strong> {ideBridge.analogyByTier[pedagogyTier]}
                   </Alert>
 
-                  <Typography variant="h6" fontWeight={800} sx={{ mb: 2 }}>
-                    Paso 1 · Aprendiendo — Ideas Clave que Debes Dominar
-                  </Typography>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+                    <Typography variant="h6" fontWeight={800}>
+                      Paso 1 · Aprendiendo — Ideas Clave que Debes Dominar
+                    </Typography>
+                    {lesson.theoryBlocks.length > 0 && (
+                      <Chip
+                        size="small"
+                        color={masteredBlocks.length === lesson.theoryBlocks.length ? 'success' : 'primary'}
+                        variant={masteredBlocks.length === lesson.theoryBlocks.length ? 'filled' : 'outlined'}
+                        label={`Conceptos dominados: ${masteredBlocks.length}/${lesson.theoryBlocks.length}`}
+                        sx={{ fontWeight: 800 }}
+                      />
+                    )}
+                  </Box>
 
                   <LessonMediaResources lesson={lesson} />
 
                   <Grid container spacing={2} sx={{ mb: 3 }}>
                     {lesson.theoryBlocks.map((paragraph, idx) => {
                       const accent = CARD_ACCENTS[idx % CARD_ACCENTS.length];
+                      const isMastered = masteredBlocks.includes(idx);
                       return (
                         <Grid item xs={12} md={lesson.theoryBlocks.length >= 2 ? 6 : 12} key={idx}>
                           <Paper
@@ -957,18 +1054,45 @@ export const LessonPlayerPage: React.FC = () => {
                               p: 2.5,
                               height: '100%',
                               borderRadius: 3,
-                              borderLeft: `5px solid ${accent}`,
-                              background: `linear-gradient(135deg, ${accent}12 0%, transparent 100%)`,
+                              borderLeft: `5px solid ${isMastered ? '#00FF87' : accent}`,
+                              borderColor: isMastered ? 'rgba(0, 255, 135, 0.55)' : undefined,
+                              background: isMastered
+                                ? 'linear-gradient(135deg, rgba(0,255,135,0.12) 0%, transparent 100%)'
+                                : `linear-gradient(135deg, ${accent}12 0%, transparent 100%)`,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                              gap: 1.5,
                             }}
                           >
-                            <Chip
-                              label={`Concepto #${idx + 1}`}
-                              size="small"
-                              sx={{ mb: 1.25, fontWeight: 800, color: '#0A1128', backgroundColor: accent }}
-                            />
-                            <Typography variant="body1" sx={{ lineHeight: 1.7 }}>
-                              {paragraph}
-                            </Typography>
+                            <Box>
+                              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.25 }}>
+                                <Chip
+                                  label={`Concepto #${idx + 1}`}
+                                  size="small"
+                                  sx={{ fontWeight: 800, color: '#0A1128', backgroundColor: isMastered ? '#00FF87' : accent }}
+                                />
+                                <Button
+                                  size="small"
+                                  variant={isMastered ? 'contained' : 'outlined'}
+                                  color={isMastered ? 'success' : 'primary'}
+                                  startIcon={<CheckCircleRoundedIcon />}
+                                  onClick={() => {
+                                    setMasteredBlocks((prev) => {
+                                      if (prev.includes(idx)) return prev.filter((i) => i !== idx);
+                                      soundFx.playSuccessXp();
+                                      return [...prev, idx];
+                                    });
+                                  }}
+                                  sx={{ py: 0.15, px: 1, fontSize: '0.72rem', fontWeight: 800, borderRadius: 2 }}
+                                >
+                                  {isMastered ? '¡Entendido!' : 'Marcar listo'}
+                                </Button>
+                              </Box>
+                              <Typography variant="body1" sx={{ lineHeight: 1.7 }}>
+                                {paragraph}
+                              </Typography>
+                            </Box>
                           </Paper>
                         </Grid>
                       );
@@ -1159,10 +1283,21 @@ export const LessonPlayerPage: React.FC = () => {
                     </Alert>
                   )}
 
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
-                    <Typography variant="overline" color="primary" fontWeight={900}>
-                      Reto {qIndex + 1} de {lesson.questions.length}
-                    </Typography>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <Typography variant="overline" color="primary" fontWeight={900}>
+                        Reto {qIndex + 1} de {lesson.questions.length}
+                      </Typography>
+                      {comboStreak >= 2 && (
+                        <Chip
+                          size="small"
+                          color="warning"
+                          icon={<LocalFireDepartmentRoundedIcon />}
+                          label={`Racha ×${comboStreak}`}
+                          sx={{ fontWeight: 900 }}
+                        />
+                      )}
+                    </Box>
                     <LinearProgress
                       variant="determinate"
                       value={Math.round(((qIndex + (checked ? 1 : 0)) / lesson.questions.length) * 100)}
@@ -1229,7 +1364,11 @@ export const LessonPlayerPage: React.FC = () => {
                     </Alert>
                   )}
 
-                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 2 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2, mt: 2 }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+                      Atajo rápido: teclas 1–{currentQuestion.options.length} para elegir opción
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 2 }}>
                     {!checked ? (
                       <Button
                         variant="contained"
@@ -1251,6 +1390,7 @@ export const LessonPlayerPage: React.FC = () => {
                         {qIndex + 1 < lesson.questions.length ? 'Siguiente Pregunta' : 'Completar Lección'}
                       </Button>
                     )}
+                    </Box>
                   </Box>
                 </Paper>
               )}
@@ -1383,6 +1523,24 @@ export const LessonPlayerPage: React.FC = () => {
           setSnackbar('¡Ficha estudiantil registrada! Ya puedes avanzar por las 12 lecciones.');
         }}
       />
+
+      {isAdmin && course && lesson && (
+        <AdminLessonManagerModal
+          open={adminEditOpen}
+          courseId={course.id}
+          courseTitle={course.title}
+          lesson={lesson}
+          onClose={() => setAdminEditOpen(false)}
+          onSaved={(saved) => {
+            void reloadCurrentCourse(saved.id);
+            setSnackbar('✅ Lección actualizada. Los cambios ya están visibles.');
+          }}
+          onDeleted={() => {
+            setSnackbar('🗑️ Lección eliminada.');
+            navigate('/cursos');
+          }}
+        />
+      )}
 
       <Snackbar open={Boolean(snackbar)} autoHideDuration={3500} onClose={() => setSnackbar('')} message={snackbar} />
     </Box>

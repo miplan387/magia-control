@@ -72,6 +72,14 @@ export interface LessonPromptBuilderSpec {
   auditChecklist: string[];
 }
 
+export interface LessonResourceItem {
+  id: string;
+  title: string;
+  kind: 'image' | 'video' | 'pdf' | 'simulation' | 'link';
+  url: string;
+  caption?: string;
+}
+
 export interface CourseLesson {
   id: string;
   orderIndex?: number;
@@ -81,7 +89,11 @@ export interface CourseLesson {
   xpReward: number;
   isPremium?: boolean;
   requiresIde?: boolean;
-  labType?: string;
+  labType?: string | null;
+  labConfig?: {
+    resources?: LessonResourceItem[];
+    [key: string]: unknown;
+  } | null;
   videoUrl?: string | null;
   videoDuration?: string | null;
   wokwiUrl?: string | null;
@@ -638,7 +650,15 @@ export const academyApi = {
       durationMin?: number;
       xpReward?: number;
       isPremium?: boolean;
-      labType?: string;
+      labType?: string | null;
+      sortOrder?: number;
+      videoUrl?: string | null;
+      videoDuration?: string | null;
+      wokwiUrl?: string | null;
+      simulideUrl?: string | null;
+      guidePdfUrl?: string | null;
+      labConfig?: { resources?: LessonResourceItem[]; [key: string]: unknown } | null;
+      labTool?: CourseLesson['labTool'] | null;
       theoryBlocks: string[];
       questions?: Array<{
         prompt: string;
@@ -650,6 +670,36 @@ export const academyApi = {
   ) =>
     apiRequest<CourseLesson>(`/academy/admin/courses/${courseId}/lessons`, {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateLesson: (
+    lessonId: string,
+    payload: {
+      title?: string;
+      summary?: string;
+      durationMin?: number;
+      xpReward?: number;
+      isPremium?: boolean;
+      labType?: string | null;
+      sortOrder?: number;
+      videoUrl?: string | null;
+      videoDuration?: string | null;
+      wokwiUrl?: string | null;
+      simulideUrl?: string | null;
+      guidePdfUrl?: string | null;
+      labConfig?: { resources?: LessonResourceItem[]; [key: string]: unknown } | null;
+      labTool?: CourseLesson['labTool'] | null;
+      theoryBlocks?: string[];
+      questions?: Array<{
+        prompt: string;
+        options: string[];
+        correctIndex: number;
+        explanation: string;
+      }>;
+    },
+  ) =>
+    apiRequest<CourseLesson>(`/academy/admin/lessons/${encodeURIComponent(lessonId)}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
   adminUpdateLessonMedia: (

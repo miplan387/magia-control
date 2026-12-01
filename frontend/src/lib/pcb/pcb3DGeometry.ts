@@ -43,6 +43,8 @@ export interface Pcb3DViaMeshSpec {
 
 export interface Pcb3DComponentMeshSpec {
   instanceId: string;
+  defId: string;
+  packageName: string;
   refDes: string;
   xMm: number;
   zMm: number;
@@ -54,6 +56,7 @@ export interface Pcb3DComponentMeshSpec {
   accentColor: string;
   resistorBands?: string[];
   pinsMm: Array<{ xMm: number; zMm: number; drillMm: number }>;
+  pinLabels: Array<{ pinId: string; relXMm: number; relYMm: number }>;
 }
 
 export interface Pcb3DSceneDescriptor {
@@ -146,6 +149,8 @@ export function buildPcb3DSceneDescriptor(doc: PcbDocumentState): Pcb3DSceneDesc
 
     components.push({
       instanceId: p.instanceId,
+      defId: p.defId,
+      packageName: p.footprint.packageName,
       refDes: p.refDes,
       xMm: center3D.x,
       zMm: center3D.z,
@@ -157,6 +162,11 @@ export function buildPcb3DSceneDescriptor(doc: PcbDocumentState): Pcb3DSceneDesc
       accentColor: String(p.params.color || p.accentColor || '#EF4444'),
       resistorBands,
       pinsMm,
+      pinLabels: p.footprint.pads.map((pad) => ({
+        pinId: pad.pinId,
+        relXMm: pad.relXMm,
+        relYMm: pad.relYMm,
+      })),
     });
   }
 

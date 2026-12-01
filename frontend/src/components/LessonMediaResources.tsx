@@ -13,7 +13,9 @@ import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import type { CourseLesson } from '../lib/api';
+import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
+import type { CourseLesson, LessonResourceItem } from '../lib/api';
 import {
   extractYouTubeVideoId,
   getYouTubeEmbedUrl,
@@ -35,7 +37,15 @@ export const LessonMediaResources: React.FC<LessonMediaResourcesProps> = ({ less
   const hasSimulide = isSafeHttpsUrl(lesson.simulideUrl);
   const hasPdf = isSafeHttpsUrl(lesson.guidePdfUrl);
 
-  if (!videoId && !hasWokwi && !hasSimulide && !hasPdf) {
+  const extraResources: LessonResourceItem[] = Array.isArray(lesson.labConfig?.resources)
+    ? lesson.labConfig!.resources.filter(
+        (r) => r && r.title && r.url && (r.url.startsWith('/') || isSafeHttpsUrl(r.url)),
+      )
+    : [];
+  const imageResources = extraResources.filter((r) => r.kind === 'image');
+  const otherResources = extraResources.filter((r) => r.kind !== 'image');
+
+  if (!videoId && !hasWokwi && !hasSimulide && !hasPdf && extraResources.length === 0) {
     return null;
   }
 
@@ -263,6 +273,114 @@ export const LessonMediaResources: React.FC<LessonMediaResourcesProps> = ({ less
               />
             </Box>
           )}
+        </Paper>
+      )}
+
+      {/* Imágenes didácticas y diagramas vinculados a la lección */}
+      {imageResources.length > 0 && (
+        <Paper
+          variant="outlined"
+          sx={{
+            p: 2,
+            borderRadius: 3,
+            borderColor: 'rgba(0, 212, 255, 0.35)',
+            background: 'rgba(4, 34, 35, 0.45)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1.5,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <ImageRoundedIcon color="primary" fontSize="small" />
+            <Typography variant="subtitle2" fontWeight={800} color="primary">
+              Esquemas e Imágenes de Apoyo ({imageResources.length})
+            </Typography>
+          </Box>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: {
+                xs: '1fr',
+                sm: imageResources.length > 1 ? 'repeat(2, 1fr)' : '1fr',
+              },
+              gap: 1.5,
+            }}
+          >
+            {imageResources.map((img) => (
+              <Box
+                key={img.id}
+                sx={{
+                  borderRadius: 2.5,
+                  overflow: 'hidden',
+                  border: '1px solid rgba(0, 245, 212, 0.3)',
+                  backgroundColor: 'rgba(2, 18, 21, 0.8)',
+                }}
+              >
+                <Box
+                  component="img"
+                  src={img.url}
+                  alt={img.title}
+                  loading="lazy"
+                  sx={{
+                    width: '100%',
+                    maxHeight: 280,
+                    objectFit: 'contain',
+                    display: 'block',
+                    backgroundColor: '#021215',
+                  }}
+                />
+                <Box sx={{ p: 1.25 }}>
+                  <Typography variant="caption" fontWeight={800} display="block">
+                    {img.title}
+                  </Typography>
+                  {img.caption && (
+                    <Typography variant="caption" color="text.secondary">
+                      {img.caption}
+                    </Typography>
+                  )}
+                </Box>
+              </Box>
+            ))}
+          </Box>
+        </Paper>
+      )}
+
+      {/* Recursos complementarios adicionales (videos, simulaciones, enlaces, PDFs extra) */}
+      {otherResources.length > 0 && (
+        <Paper
+          variant="outlined"
+          sx={{
+            p: 2,
+            borderRadius: 3,
+            borderColor: 'rgba(0, 245, 212, 0.3)',
+            background: 'rgba(4, 34, 35, 0.4)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <LinkRoundedIcon color="primary" fontSize="small" />
+            <Typography variant="subtitle2" fontWeight={800} color="primary">
+              Material Complementario ({otherResources.length})
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            {otherResources.map((res) => (
+              <Button
+                key={res.id}
+                size="small"
+                variant="outlined"
+                color={res.kind === 'simulation' ? 'secondary' : res.kind === 'pdf' ? 'success' : 'primary'}
+                endIcon={<OpenInNewRoundedIcon />}
+                href={res.url}
+                target={res.url.startsWith('/') ? undefined : '_blank'}
+                rel={res.url.startsWith('/') ? undefined : 'noopener noreferrer'}
+              >
+                {res.title}
+              </Button>
+            ))}
+          </Box>
         </Paper>
       )}
     </Box>

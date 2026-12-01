@@ -427,76 +427,13 @@ export class AcademyService implements OnModuleInit {
     });
   }
 
-  async createLesson(
-    courseId: string,
-    dto: {
-      id?: string;
-      title: string;
-      summary: string;
-      durationMin?: number;
-      xpReward?: number;
-      isPremium?: boolean;
-      labType?: string;
-      theoryBlocks: string[];
-      questions?: Array<{
-        prompt: string;
-        options: string[];
-        correctIndex: number;
-        explanation: string;
-      }>;
-    },
-  ) {
-    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
-    if (!course) throw new NotFoundException('Curso no encontrado');
-
-    const lessonCount = await this.prisma.lesson.count({ where: { courseId } });
-    const baseXp = await this.getBaseLessonXp();
-    const lessonId =
-      dto.id?.trim() || `${courseId.slice(0, 6)}-${lessonCount + 1}-${Date.now().toString().slice(-4)}`;
-
-    return this.prisma.lesson.create({
-      data: {
-        id: lessonId,
-        courseId,
-        title: dto.title.trim(),
-        summary: dto.summary.trim(),
-        durationMin: dto.durationMin || 5,
-        xpReward: dto.xpReward || baseXp,
-        isPremium: Boolean(dto.isPremium),
-        labType: dto.labType || null,
-        theoryBlocks: dto.theoryBlocks || [],
-        sortOrder: lessonCount,
-        questions: dto.questions?.length
-          ? {
-              create: dto.questions.map((q, i) => ({
-                prompt: q.prompt,
-                options: q.options,
-                correctIndex: q.correctIndex,
-                explanation: q.explanation,
-                sortOrder: i,
-              })),
-            }
-          : undefined,
-      },
-      include: { questions: true },
-    });
-  }
-
-  async updateLessonMedia(
-    lessonId: string,
-    dto: {
-      videoUrl?: string | null;
-      videoDuration?: string | null;
-      wokwiUrl?: string | null;
-      simulideUrl?: string | null;
-      guidePdfUrl?: string | null;
-    },
-  ) {
-    const existing = await this.prisma.lesson.findUnique({ where: { id: lessonId } });
-    if (!existing) {
-      throw new NotFoundException('Lección no encontrada');
-    }
-
+  private validateLessonMediaFields(dto: {
+    videoUrl?: string | null;
+    videoDuration?: string | null;
+    wokwiUrl?: string | null;
+    simulideUrl?: string | null;
+    guidePdfUrl?: string | null;
+  }): Record<string, string | null> {
     const data: Record<string, string | null> = {};
 
     if (dto.videoUrl !== undefined) {
@@ -563,6 +500,247 @@ export class AcademyService implements OnModuleInit {
         data.guidePdfUrl = valid;
       }
     }
+
+    return data;
+  }
+
+  private sanitizeLabConfig(
+    rawConfig: Record<string, any> | null | undefined,
+  ): Record<string, any> | undefined {
+    if (rawConfig === undefined) return undefined;
+    if (rawConfig === null || typeof rawConfig !== 'object') return {};
+    const next: Record<string, any> = { ...rawConfig };
+    if (Array.isArray(rawConfig.resources)) {
+      const allowedKinds = new Set(['image', 'video', 'pdf', 'simulation', 'link']);
+      next.resources = rawConfig.resources
+        .slice(0, 25)
+        .map((r: any, idx: number) => {
+          const title = String(r?.title || '').trim().slice(0, 120);
+          const url = String(r?.url || '').trim().slice(0, 600);
+          const kind = allowedKinds.has(String(r?.kind)) ? String(r.kind) : 'link';
+          const caption = r?.caption ? String(r.caption).trim().slice(0, 240) : undefined;
+          if (!title || !url) return null;
+          const isSafe =
+            url.startsWith('/') || Boolean(validateSafeHttpsUrl(url)) || Boolean(normalizeYouTubeUrl(url));
+          if (!isSafe) {
+            throw new BadRequestException(
+              `El recurso #${idx + 1} ("${title}") debe usar una URL HTTPS válida o ruta interna.`,
+            );
+          }
+          return {
+            id: String(r?.id || `res_${idx + 1}`),
+            title,
+            kind,
+            url,
+            ...(caption ? { caption } : {}),
+          };
+        })
+        .filter(Boolean);
+    }
+    return next;
+  }
+
+  private sanitizeLessonQuestions(
+    questions:
+      | Array<{
+          prompt: string;
+          options: string[];
+          correctIndex: number;
+          explanation: string;
+        }>
+      | undefined,
+  ) {
+    if (!questions) return undefined;
+    return questions
+      .slice(0, 20)
+      .map((q, idx) => {
+        const prompt = String(q?.prompt || '').trim();
+        const options = Array.isArray(q?.options)
+          ? q.options.map((o) => String(o || '').trim()).filter(Boolean)
+          : [];
+        if (!prompt || options.length < 2) {
+          throw new BadRequestException(
+            `La pregunta #${idx + 1} debe tener enunciado y al menos 2 opciones válidas.`,
+          );
+        }
+        const correctIndex = Math.max(
+          0,
+          Math.min(options.length - 1, Number.isInteger(q.correctIndex) ? q.correctIndex : 0),
+        );
+        const explanation = String(q?.explanation || 'Revisa los conceptos clave de la lección.').trim();
+        return {
+          prompt,
+          options,
+          correctIndex,
+          explanation,
+          sortOrder: idx,
+        };
+      });
+  }
+
+  async createLesson(
+    courseId: string,
+    dto: {
+      id?: string;
+      title: string;
+      summary: string;
+      durationMin?: number;
+      xpReward?: number;
+      isPremium?: boolean;
+      labType?: string | null;
+      sortOrder?: number;
+      videoUrl?: string | null;
+      videoDuration?: string | null;
+      wokwiUrl?: string | null;
+      simulideUrl?: string | null;
+      guidePdfUrl?: string | null;
+      labConfig?: Record<string, any> | null;
+      labTool?: Record<string, any> | null;
+      theoryBlocks: string[];
+      questions?: Array<{
+        prompt: string;
+        options: string[];
+        correctIndex: number;
+        explanation: string;
+      }>;
+    },
+  ) {
+    const course = await this.prisma.course.findUnique({ where: { id: courseId } });
+    if (!course) throw new NotFoundException('Curso no encontrado');
+
+    const lessonCount = await this.prisma.lesson.count({ where: { courseId } });
+    const baseXp = await this.getBaseLessonXp();
+    const lessonId =
+      dto.id?.trim() || `${courseId.slice(0, 6)}-${lessonCount + 1}-${Date.now().toString().slice(-4)}`;
+    const mediaData = this.validateLessonMediaFields(dto);
+    const cleanConfig = this.sanitizeLabConfig(dto.labConfig);
+    const cleanQuestions = this.sanitizeLessonQuestions(dto.questions);
+    const cleanBlocks = (dto.theoryBlocks || []).map((b) => String(b || '').trim()).filter(Boolean);
+
+    return this.prisma.lesson.create({
+      data: {
+        id: lessonId,
+        courseId,
+        title: dto.title.trim(),
+        summary: dto.summary.trim(),
+        durationMin: dto.durationMin || 5,
+        xpReward: dto.xpReward || baseXp,
+        isPremium: Boolean(dto.isPremium),
+        labType: dto.labType?.trim() || null,
+        ...(cleanConfig !== undefined ? { labConfig: cleanConfig } : {}),
+        ...(dto.labTool !== undefined && dto.labTool !== null ? { labTool: dto.labTool } : {}),
+        ...mediaData,
+        theoryBlocks: cleanBlocks,
+        sortOrder: dto.sortOrder ?? lessonCount,
+        questions: cleanQuestions?.length
+          ? {
+              create: cleanQuestions,
+            }
+          : undefined,
+      },
+      include: { questions: { orderBy: { sortOrder: 'asc' } } },
+    });
+  }
+
+  async updateLesson(
+    lessonId: string,
+    dto: {
+      title?: string;
+      summary?: string;
+      durationMin?: number;
+      xpReward?: number;
+      isPremium?: boolean;
+      labType?: string | null;
+      sortOrder?: number;
+      videoUrl?: string | null;
+      videoDuration?: string | null;
+      wokwiUrl?: string | null;
+      simulideUrl?: string | null;
+      guidePdfUrl?: string | null;
+      labConfig?: Record<string, any> | null;
+      labTool?: Record<string, any> | null;
+      theoryBlocks?: string[];
+      questions?: Array<{
+        prompt: string;
+        options: string[];
+        correctIndex: number;
+        explanation: string;
+      }>;
+    },
+  ) {
+    const existing = await this.prisma.lesson.findUnique({ where: { id: lessonId } });
+    if (!existing) {
+      throw new NotFoundException('Lección no encontrada');
+    }
+
+    const mediaData = this.validateLessonMediaFields(dto);
+    const cleanConfig = this.sanitizeLabConfig(dto.labConfig);
+    const cleanQuestions = this.sanitizeLessonQuestions(dto.questions);
+
+    const data: Record<string, any> = { ...mediaData };
+    if (dto.title !== undefined) data.title = dto.title.trim();
+    if (dto.summary !== undefined) data.summary = dto.summary.trim();
+    if (dto.durationMin !== undefined) data.durationMin = dto.durationMin;
+    if (dto.xpReward !== undefined) data.xpReward = dto.xpReward;
+    if (dto.isPremium !== undefined) data.isPremium = Boolean(dto.isPremium);
+    if (dto.labType !== undefined) data.labType = dto.labType?.trim() || null;
+    if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
+    if (dto.theoryBlocks !== undefined) {
+      data.theoryBlocks = dto.theoryBlocks.map((b) => String(b || '').trim()).filter(Boolean);
+    }
+    if (cleanConfig !== undefined) {
+      data.labConfig = cleanConfig;
+    }
+    if (dto.labTool !== undefined) {
+      data.labTool = dto.labTool;
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (cleanQuestions !== undefined) {
+        await tx.quizQuestion.deleteMany({ where: { lessonId } });
+        if (cleanQuestions.length > 0) {
+          await tx.quizQuestion.createMany({
+            data: cleanQuestions.map((q) => ({
+              lessonId,
+              prompt: q.prompt,
+              options: q.options,
+              correctIndex: q.correctIndex,
+              explanation: q.explanation,
+              sortOrder: q.sortOrder,
+            })),
+          });
+        }
+      }
+
+      return tx.lesson.update({
+        where: { id: lessonId },
+        data,
+        include: { questions: { orderBy: { sortOrder: 'asc' } } },
+      });
+    });
+
+    return {
+      ...updated,
+      youtubeVideoId: updated.videoUrl ? extractYouTubeVideoId(updated.videoUrl) : null,
+    };
+  }
+
+  async updateLessonMedia(
+    lessonId: string,
+    dto: {
+      videoUrl?: string | null;
+      videoDuration?: string | null;
+      wokwiUrl?: string | null;
+      simulideUrl?: string | null;
+      guidePdfUrl?: string | null;
+    },
+  ) {
+    const existing = await this.prisma.lesson.findUnique({ where: { id: lessonId } });
+    if (!existing) {
+      throw new NotFoundException('Lección no encontrada');
+    }
+
+    const data = this.validateLessonMediaFields(dto);
 
     const updated = await this.prisma.lesson.update({
       where: { id: lessonId },

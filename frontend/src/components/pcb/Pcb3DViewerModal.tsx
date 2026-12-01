@@ -22,6 +22,10 @@ import {
   buildPcb3DSceneDescriptor,
   compute3DCameraPose,
 } from '../../lib/pcb/pcb3DGeometry';
+import {
+  buildHighResEsp32Model3D,
+  buildHighResOledModel3D,
+} from '../../lib/pcb/pcb3DHighResModels';
 import type { PcbCameraPreset } from '../../lib/pcb/pcb3DGeometry';
 import { getPcbPadWorldPositionMm, getSolderMaskHexPalette } from '../../lib/pcb/pcbFootprints';
 import type {
@@ -205,6 +209,7 @@ function build3DComponentGroup(
   comp: ReturnType<typeof buildPcb3DSceneDescriptor>['components'][number],
   boardThickMm: number,
   finishHex: string,
+  maxAnisotropy: number,
 ): THREE.Group {
   const g = new THREE.Group();
   const topY = boardThickMm / 2;
@@ -340,10 +345,14 @@ function build3DComponentGroup(
       break;
     }
 
-    case 'mcu_esp32':
+    case 'mcu_esp32': {
+      body.add(buildHighResEsp32Model3D(comp, maxAnisotropy));
+      break;
+    }
+
     case 'mcu_arduino':
     case 'mcu_stm32': {
-      const carrierColor = comp.modelType === 'mcu_arduino' ? 0x0284c7 : comp.modelType === 'mcu_stm32' ? 0x1d4ed8 : 0x111827;
+      const carrierColor = comp.modelType === 'mcu_arduino' ? 0x0284c7 : 0x1d4ed8;
       // Headers negros separadores + PCB del módulo elevada
       const pcbCarrier = new THREE.Mesh(
         new THREE.BoxGeometry(comp.bodyWidthMm, 1.5, comp.bodyHeightMm),
@@ -392,8 +401,12 @@ function build3DComponentGroup(
       break;
     }
 
+    case 'oled_module': {
+      body.add(buildHighResOledModel3D(comp, maxAnisotropy));
+      break;
+    }
+
     case 'seven_seg':
-    case 'oled_module':
     case 'lcd_module': {
       const mod = new THREE.Mesh(
         new THREE.BoxGeometry(comp.bodyWidthMm, Math.max(3.5, comp.bodyDepthMm), comp.bodyHeightMm),
@@ -441,9 +454,10 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
   onChangeBoardAppearance,
   onNotify,
 }) => {
-  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [mountEl, setMountEl] = useState<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
+  const autoRotateRef = useRef<boolean>(false);
   const [showComponents, setShowComponents] = useState<boolean>(true);
   const [webglError, setWebglError] = useState<string | null>(null);
   const cameraStateRef = useRef({
@@ -453,6 +467,10 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
     targetX: 0,
     targetZ: 0,
   });
+
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
 
   const sceneDesc = useMemo(() => buildPcb3DSceneDescriptor(pcbState), [pcbState]);
 
@@ -471,9 +489,8 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
   }, [open, sceneDesc.boardWidthMm, sceneDesc.boardHeightMm]);
 
   useEffect(() => {
-    if (!open) return;
-    const container = mountRef.current;
-    if (!container) return;
+    if (!open || !mountEl) return;
+    const container = mountEl;
 
     setWebglError(null);
     let renderer: THREE.WebGLRenderer;
@@ -506,13 +523,14 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
     fillLight.position.set(-70, -90, -60);
     scene.add(keyLight, fillLight);
 
-    // Texturas de cara Top (F.Cu + Silk) y Bottom (B.Cu + Mask)
-    const topCanvas = paintPcbFaceTexture({ doc: pcbState, face: 'F.Cu', pxPerMm: 10 });
-    const botCanvas = paintPcbFaceTexture({ doc: pcbState, face: 'B.Cu', pxPerMm: 10 });
+    // Texturas de cara Top (F.Cu + Silk) y Bottom (B.Cu + Mask) con mayor nitidez
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 4);
+    const topCanvas = paintPcbFaceTexture({ doc: pcbState, face: 'F.Cu', pxPerMm: 12 });
+    const botCanvas = paintPcbFaceTexture({ doc: pcbState, face: 'B.Cu', pxPerMm: 12 });
     const topTex = new THREE.CanvasTexture(topCanvas);
     const botTex = new THREE.CanvasTexture(botCanvas);
-    topTex.anisotropy = 4;
-    botTex.anisotropy = 4;
+    topTex.anisotropy = maxAniso;
+    botTex.anisotropy = maxAniso;
 
     const fr4Mat = new THREE.MeshStandardMaterial({ color: 0xa39763, roughness: 0.75 });
     const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.35, metalness: 0.1 });
@@ -529,7 +547,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
     const compGroup = new THREE.Group();
     if (showComponents) {
       for (const comp of sceneDesc.components) {
-        compGroup.add(build3DComponentGroup(comp, sceneDesc.boardThicknessMm, sceneDesc.finishHex));
+        compGroup.add(build3DComponentGroup(comp, sceneDesc.boardThicknessMm, sceneDesc.finishHex, maxAniso));
       }
     }
     scene.add(compGroup);
@@ -595,22 +613,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
     domEl.addEventListener('wheel', onWheel, { passive: false });
     domEl.addEventListener('contextmenu', onContext);
 
-    const onResize = () => {
-      if (!container) return;
-      const w = container.clientWidth || 860;
-      const h = container.clientHeight || 520;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    };
-    window.addEventListener('resize', onResize);
-
-    let rafId = 0;
-    const animate = () => {
-      rafId = window.requestAnimationFrame(animate);
-      if (autoRotate && dragMode === 'none') {
-        cameraStateRef.current.theta += 0.007;
-      }
+    const renderFrame = () => {
       const { theta, phi, radius, targetX, targetZ } = cameraStateRef.current;
       const sinP = Math.sin(phi);
       camera.position.set(
@@ -621,10 +624,43 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
       camera.lookAt(targetX, 0, targetZ);
       renderer.render(scene, camera);
     };
-    animate();
+
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth || 860;
+      const h = container.clientHeight || 520;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      renderFrame();
+    };
+    window.addEventListener('resize', onResize);
+
+    // ResizeObserver garantiza redimensionado y render inmediato tras la transición de apertura del Dialog
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        onResize();
+      });
+      resizeObserver.observe(container);
+    }
+
+    // Primer frame inmediato tras construir escena, luces y texturas
+    onResize();
+
+    let rafId = 0;
+    const animate = () => {
+      rafId = window.requestAnimationFrame(animate);
+      if (autoRotateRef.current && dragMode === 'none') {
+        cameraStateRef.current.theta += 0.007;
+      }
+      renderFrame();
+    };
+    rafId = window.requestAnimationFrame(animate);
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', onResize);
       domEl.removeEventListener('pointerdown', onPointerDown);
       domEl.removeEventListener('pointermove', onPointerMove);
@@ -636,7 +672,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
       renderer.dispose();
       rendererRef.current = null;
     };
-  }, [open, pcbState, sceneDesc, showComponents, autoRotate]);
+  }, [open, mountEl, pcbState, sceneDesc, showComponents]);
 
   const handleCapturePng = () => {
     const renderer = rendererRef.current;
@@ -808,7 +844,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
             <Typography fontWeight={700}>{webglError}</Typography>
           </Box>
         ) : (
-          <Box ref={mountRef} sx={{ width: '100%', height: '100%', cursor: 'grab' }} />
+          <Box ref={setMountEl} sx={{ width: '100%', height: '100%', cursor: 'grab' }} />
         )}
       </DialogContent>
     </Dialog>

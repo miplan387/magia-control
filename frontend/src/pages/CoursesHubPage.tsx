@@ -52,6 +52,8 @@ import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Logo } from '../components/Logo';
 import { PcbBackground } from '../components/PcbBackground';
@@ -60,6 +62,7 @@ import { StudentProfileModal } from '../components/StudentProfileModal';
 import { StudentAchievementsPanel } from '../components/StudentAchievementsPanel';
 import { TeacherGradebookPanel } from '../components/TeacherGradebookPanel';
 import { AcademicCalendarPanel } from '../components/AcademicCalendarPanel';
+import { AdminLessonManagerModal } from '../components/academy/AdminLessonManagerModal';
 import { useAuth } from '../context/AuthContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { academyApi } from '../lib/api';
@@ -67,6 +70,7 @@ import { getPracticeCompletion } from '../lib/lessonPracticeCatalog';
 import type {
   AcademicCalendarConfigItem,
   CourseDefinition,
+  CourseLesson,
   CourseProgressItem,
   DiagnosticProfile,
   LeaderboardEntry,
@@ -174,6 +178,24 @@ export const CoursesHubPage: React.FC = () => {
   const [rubricTeacher, setRubricTeacher] = useState('Prof. Tecnología');
   const [rubricProject, setRubricProject] = useState('Prototipo Robótico con ESP32 y Carcasa 3D');
   const [rubricGrade, setRubricGrade] = useState('3.er Año / Secundaria');
+
+  // Gestión de lecciones integrada para rol Admin
+  const isAdmin = user?.role === 'admin';
+  const [adminLessonModal, setAdminLessonModal] = useState<{
+    open: boolean;
+    courseId: string;
+    courseTitle: string;
+    lesson: CourseLesson | null;
+  }>({ open: false, courseId: '', courseTitle: '', lesson: null });
+
+  const refreshCoursesCatalog = async () => {
+    try {
+      const list = await academyApi.getCourses();
+      setCourses(list);
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -430,9 +452,30 @@ export const CoursesHubPage: React.FC = () => {
                 />
               )}
             </Box>
-            <Typography variant="caption" fontWeight={700} color="text.secondary">
-              {doneCount}/{course.lessons.length} lecciones · {pct}%
-            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Typography variant="caption" fontWeight={700} color="text.secondary">
+                {doneCount}/{course.lessons.length} lecciones · {pct}%
+              </Typography>
+              {isAdmin && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<AddRoundedIcon />}
+                  onClick={() =>
+                    setAdminLessonModal({
+                      open: true,
+                      courseId: course.id,
+                      courseTitle: course.title,
+                      lesson: null,
+                    })
+                  }
+                  sx={{ py: 0.2, px: 1, fontSize: '0.72rem', fontWeight: 800 }}
+                >
+                  Nueva Lección
+                </Button>
+              )}
+            </Box>
           </Box>
 
           <Typography variant="h6" fontWeight={800} gutterBottom>
@@ -607,29 +650,49 @@ export const CoursesHubPage: React.FC = () => {
                       </Box>
                     </Box>
 
-                    <Tooltip
-                      title={
-                        isLocked
-                          ? `Supera la lección anterior con ≥ ${passingPercent}% para desbloquear`
-                          : isDone
-                            ? 'Repasar lección'
-                            : 'Iniciar lección'
-                      }
-                    >
-                      <span>
-                        <Button
-                          size="small"
-                          variant={isDone ? 'outlined' : 'contained'}
-                          color={isDone ? 'success' : 'primary'}
-                          disabled={isLocked}
-                          startIcon={isLocked ? <LockRoundedIcon /> : <PlayArrowRoundedIcon />}
-                          onClick={() => handleOpenLesson(course.id, lesson.id)}
-                          sx={{ flexShrink: 0 }}
-                        >
-                          {isLocked ? 'Bloqueada' : isDone ? 'Repasar' : 'Iniciar'}
-                        </Button>
-                      </span>
-                    </Tooltip>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+                      {isAdmin && (
+                        <Tooltip title="Editar tema, multimedia, recursos o quiz (Admin)">
+                          <IconButton
+                            size="small"
+                            color="secondary"
+                            onClick={() =>
+                              setAdminLessonModal({
+                                open: true,
+                                courseId: course.id,
+                                courseTitle: course.title,
+                                lesson,
+                              })
+                            }
+                          >
+                            <EditRoundedIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                      <Tooltip
+                        title={
+                          isLocked && !isAdmin
+                            ? `Supera la lección anterior con ≥ ${passingPercent}% para desbloquear`
+                            : isDone
+                              ? 'Repasar lección'
+                              : 'Iniciar lección'
+                        }
+                      >
+                        <span>
+                          <Button
+                            size="small"
+                            variant={isDone ? 'outlined' : 'contained'}
+                            color={isDone ? 'success' : 'primary'}
+                            disabled={isLocked && !isAdmin}
+                            startIcon={isLocked && !isAdmin ? <LockRoundedIcon /> : <PlayArrowRoundedIcon />}
+                            onClick={() => handleOpenLesson(course.id, lesson.id)}
+                            sx={{ flexShrink: 0 }}
+                          >
+                            {isLocked && !isAdmin ? 'Bloqueada' : isDone ? 'Repasar' : 'Iniciar'}
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    </Box>
                   </Paper>
                 </React.Fragment>
               );
@@ -877,6 +940,63 @@ export const CoursesHubPage: React.FC = () => {
                   }}
                   currentUserId={user?.id}
                 />
+
+                {/* Acceso rápido estilo Duolingo: Continuar tu ruta */}
+                {(() => {
+                  const activeCourse =
+                    studentCourses.find((c) => c.lessons.some((l) => !isLessonApproved(c.id, l.id))) ||
+                    studentCourses[0];
+                  const nextLesson = activeCourse?.lessons.find(
+                    (l) => !isLessonApproved(activeCourse.id, l.id),
+                  );
+                  if (!activeCourse || !nextLesson) return null;
+                  const doneInCourse = activeCourse.lessons.filter((l) =>
+                    isLessonApproved(activeCourse.id, l.id),
+                  ).length;
+                  const nextIdx = activeCourse.lessons.findIndex((l) => l.id === nextLesson.id) + 1;
+                  return (
+                    <Paper
+                      sx={{
+                        p: 2.25,
+                        borderRadius: 3.5,
+                        border: '1.5px solid rgba(0, 245, 212, 0.45)',
+                        background: isDark
+                          ? 'linear-gradient(120deg, rgba(0,245,212,0.12), rgba(255,0,229,0.08))'
+                          : 'linear-gradient(120deg, rgba(13,148,136,0.10), rgba(192,38,211,0.06))',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 2,
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 240 }}>
+                        <BoltRoundedIcon sx={{ fontSize: 34, color: '#00F5D4' }} />
+                        <Box>
+                          <Typography variant="caption" fontWeight={900} color="primary" sx={{ letterSpacing: 0.6 }}>
+                            CONTINUAR TU RUTA · {activeCourse.title.toUpperCase()} ({doneInCourse}/{activeCourse.lessons.length})
+                          </Typography>
+                          <Typography variant="subtitle1" fontWeight={900}>
+                            Lección {nextIdx}: {nextLesson.title}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {nextLesson.durationMin} min · +{nextLesson.xpReward} XP · Micro-clase + Lab + Reto
+                          </Typography>
+                        </Box>
+                      </Box>
+                      <Button
+                        variant="contained"
+                        color="primary"
+                        size="large"
+                        startIcon={<PlayArrowRoundedIcon />}
+                        onClick={() => handleOpenLesson(activeCourse.id, nextLesson.id)}
+                        sx={{ fontWeight: 900, borderRadius: 2.5 }}
+                      >
+                        Continuar ahora (+{nextLesson.xpReward} XP)
+                      </Button>
+                    </Paper>
+                  );
+                })()}
 
                 <Grid container spacing={3}>
                   {studentCourses.map((course) => (
@@ -1413,6 +1533,29 @@ export const CoursesHubPage: React.FC = () => {
           }
         }}
       />
+
+      {/* Modal de Gestión de Lecciones (Solo Admin) */}
+      {isAdmin && (
+        <AdminLessonManagerModal
+          open={adminLessonModal.open}
+          courseId={adminLessonModal.courseId}
+          courseTitle={adminLessonModal.courseTitle}
+          lesson={adminLessonModal.lesson}
+          onClose={() => setAdminLessonModal((prev) => ({ ...prev, open: false }))}
+          onSaved={(_saved, mode) => {
+            void refreshCoursesCatalog();
+            setSnackbar(
+              mode === 'created'
+                ? '✅ Nueva lección creada y publicada en el curso.'
+                : '✅ Cambios de la lección guardados correctamente.',
+            );
+          }}
+          onDeleted={() => {
+            void refreshCoursesCatalog();
+            setSnackbar('🗑️ Lección eliminada del curso.');
+          }}
+        />
+      )}
 
       <Snackbar
         open={Boolean(snackbar)}

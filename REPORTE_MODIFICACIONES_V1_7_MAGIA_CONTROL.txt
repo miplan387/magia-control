@@ -1,0 +1,205 @@
+================================================================================
+REPORTE TÉCNICO DE MODIFICACIONES — MAGIA-CONTROL (v1.7)
+================================================================================
+Proyecto:       MagIA-Control (Plataforma EDA, Simulador, Esquemático KiCad y PCB)
+Fecha:          2026-11-30
+Rama / Commit:  main — ef5124ba03247df9a7daebcf0f55cdcdafce788e
+Título commit:  feat(v1.7): mejoras de auditoría y versión funcional verificada
+Resumen Git:    8 archivos modificados/creados | +1,396 inserciones / -35 eliminaciones
+Estado QA:      43/43 pruebas unitarias PASS | tsc --noEmit: 0 errores | vite build: OK
+================================================================================
+
+
+1. OBJETIVO DE LAS MODIFICACIONES
+--------------------------------------------------------------------------------
+Ejecutar el plan de mejoras derivado de la auditoría técnica completa de
+MagIA-Control sin alterar el backend, la base de datos (`schema.prisma`), los
+Cursos, el Editor de Bloques, el Editor de Código ni el módulo de Hardware Real,
+manteniendo 100% intactos los hitos previos (`v1.5-eda-kicad-sync` y
+`v1.6-pcb-editor-3d`) y respetando la arquitectura modular desacoplada fuera de
+`SimulatorPage.tsx`.
+
+Las mejoras se centraron en tres ejes:
+  A) Arte vectorial de alta resolución (HD) para componentes clave del Simulador
+     (ESP32, ESP8266, Arduino UNO, STM32 BluePill, LEDs de 5 mm y Conectores).
+  B) Ampliación del Editor de Placas PCB con herramientas profesionales de
+     diseño, guardado/apertura dedicado de PCB, historial Undo/Redo, exportación
+     nativa KiCad `.kicad_pcb` y optimización de carga (lazy loading) del Visor 3D.
+  C) Ampliación de la suite de pruebas automatizadas y verificación de compilación
+     limpia de producción.
+
+
+2. INVENTARIO DE ARCHIVOS CREADOS Y MODIFICADOS
+--------------------------------------------------------------------------------
+Archivo                                              | Tipo        | Delta líneas
+-----------------------------------------------------+-------------+-------------
+frontend/src/components/simulator/                   | NUEVO       | +411
+  HighResComponentArtwork.tsx                        |             |
+frontend/src/components/pcb/                         | MODIFICADO  | +501 / -20
+  PcbEditorWorkspace.tsx                             |             |
+frontend/src/lib/pcb/pcbEngine.ts                    | MODIFICADO  | +150 / -3
+frontend/src/lib/__tests__/pcbEditor.test.ts         | MODIFICADO  | +131 / -2
+frontend/src/lib/pcb/pcbGerberExporter.ts            | MODIFICADO  | +117
+frontend/src/lib/pcb/pcbTypes.ts                     | MODIFICADO  | +91 / -10
+frontend/src/pages/SimulatorPage.tsx                 | MODIFICADO  | +16
+frontend/src/components/pcb/Pcb3DViewerModal.tsx     | MODIFICADO  | +14
+-----------------------------------------------------+-------------+-------------
+TOTAL                                                | 8 archivos  | +1,396 / -35
+
+
+3. DETALLE TÉCNICO DE CADA MODIFICACIÓN
+--------------------------------------------------------------------------------
+
+3.1. ARTE VECTORIAL DE ALTA RESOLUCIÓN EN EL SIMULADOR
+Archivo nuevo: frontend/src/components/simulator/HighResComponentArtwork.tsx (+411)
+Integración:   frontend/src/pages/SimulatorPage.tsx (+16)
+
+- Se creó el renderizador SVG modular `renderHighResComponentArtwork(...)` que
+  mejora la definición visual de los componentes críticos sin aumentar la
+  complejidad de `SimulatorPage.tsx`:
+  * ESP32 DevKit / ESP32-S3 (`mcu_esp32_devkit`, `mcu_esp32_s3`):
+    - Sustrato PCB negro mate con contornos precisos.
+    - Antena Wi-Fi de meandro metálico dorado.
+    - Blindaje RF metálico con serigrafía del módulo.
+    - Regulador AMS1117, puente USB-UART CP2102, botones táctiles EN y BOOT,
+      LEDs indicadores PWR / IO2 y puerto USB.
+  * ESP8266 NodeMCU (`mcu_esp8266_nodemcu`):
+    - PCB azul marino con 4 orificios de montaje en esquinas.
+    - Antena Wi-Fi en zig-zag, blindaje metálico ESP-12E.
+    - Botones RST y FLASH, LED azul en D4 y conector Micro-USB.
+  * Arduino UNO (`mcu_arduino_uno`) y STM32 BluePill (`mcu_stm32_bluepill`):
+    - Gráficos vectoriales detallados de placa, encapsulado MCU, cristal,
+      conector USB/jack y encabezados de pines.
+  * LEDs de 5 mm (`led`):
+    - Cúpula epóxica translúcida con bisel plano indicador de cátodo (-).
+    - Estructura interna realista (ánodo/cátodo), brillo especular y halo
+      luminoso dinámico proporcional a la corriente simulada.
+    - Alerta visual automática de sobrecorriente (`⚠️ >25mA`).
+  * Conectores (`connector`):
+    - Borneras de tornillo verdes paso 5.08 mm con cabezas metálicas ranuradas.
+    - Encabezados (pin headers) negros paso 2.54 mm con pines dorados.
+- En `SimulatorPage.tsx`, solo se añadió la llamada a
+  `renderHighResComponentArtwork` en `renderSymbolBody()` y se pasó el callback
+  `onSavePcbToCloud` a `<PcbEditorWorkspace />`.
+
+
+3.2. TIPOS DE DATOS Y FORMATO DEDICADO DE ARCHIVO PCB (`.magia.pcb.json`)
+Archivo: frontend/src/lib/pcb/pcbTypes.ts (+91 / -10)
+
+- Extensión de `PcbToolMode` con `'hole'` (taladro M3) y `'measure'` (regla).
+- Nueva interfaz `PcbMountingHole` (`id`, `xMm`, `yMm`, `drillMm`, `padDiameterMm`,
+  `label`) incorporada a `PcbDocumentState` (`mountingHoles?: PcbMountingHole[]`).
+- Nueva interfaz `PcbStandaloneProjectFile` (`format: 'MagIA-Control-PCB'`,
+  `version: 1`, `name`, `rev`, `savedAt`, `pcb`).
+- Funciones de persistencia dedicadas:
+  * `serializeStandalonePcbFile(...)`: genera archivos `.magia.pcb.json` limpios.
+  * `parseStandalonePcbFile(...)`: valida y carga `.magia.pcb.json` y ofrece
+    compatibilidad cruzada para abrir también `.magia.json` que contengan
+    `pcbLayout`.
+
+
+3.3. MOTOR PCB: NET CLASSES, TALADROS M3, SERIGRAFÍA E HISTORIAL UNDO/REDO
+Archivo: frontend/src/lib/pcb/pcbEngine.ts (+150 / -3)
+
+- Clases de Red Automáticas (Net Classes):
+  * `getNetClassTrackWidthMm(netName, signalWidthMm = 0.35, powerWidthMm = 0.8)`:
+    asigna automáticamente pistas de potencia de `0.80 mm` a redes de
+    alimentación/masa (`GND`, `VCC`, `VDD`, `VSS`, `VIN`, `VOUT`, `VBAT`,
+    `+3.3V`, `+5V`, `+12V`, `+9V`) y `0.35 mm` (o el ancho seleccionado) a
+    pistas de señal.
+  * Integrado en `autoRoutePcb(..., useNetClasses = true)`.
+- Agujeros de Montaje M3:
+  * `addMountingHole(doc, xMm, yMm, drillMm = 3.2, padDiameterMm = 6.0, label = 'M3')`
+  * `addCornerMountingHolesM3(doc, insetMm = 4.0)`: coloca automáticamente los
+    4 taladros de esquina `H1`–`H4` respetando márgenes y evitando duplicados.
+- Serigrafía interactiva:
+  * `addSilkscreenText(doc, xMm, yMm, text)`: añade textos libres en capa
+    `F.SilkS`.
+- Historial dedicado Undo / Redo PCB:
+  * `PcbHistoryState`, `createPcbHistoryState`, `pushPcbHistorySnapshot`,
+    `undoPcbHistory` y `redoPcbHistory` (hasta 40 pasos con clonado seguro).
+
+
+3.4. EXPORTADOR GERBER, EXCELLON Y FORMATO NATIVO KICAD (`.kicad_pcb`)
+Archivo: frontend/src/lib/pcb/pcbGerberExporter.ts (+117)
+
+- Los taladros de montaje M3 (`mountingHoles`) se exportan ahora en:
+  * Capas Gerber (`F.Cu`, `B.Cu`, `F.Mask`, `B.Mask`) como anillos/pads.
+  * Archivo de taladros Excellon (`.drl`) con broca `3.200 mm` (`C3.200`).
+- Nueva función `generateKiCadPcbContent(doc, projectName)`:
+  * Genera un archivo nativo KiCad 7/8 `.kicad_pcb` en formato S-Expression
+    estrictamente balanceado.
+  * Incluye versión, grosor FR-4, cajetín (`title_block`), tabla de capas,
+    definición de redes (`net`), borde `Edge.Cuts` (`gr_rect`), huellas
+    (`footprint` + `pad`), taladros M3 (`MountingHole:MountingHole_3.2mm_M3_Pad`),
+    segmentos de cobre (`segment`), vías metalizadas (`via`) y textos de
+    serigrafía (`gr_text`).
+
+
+3.5. INTERFAZ DEL EDITOR PCB Y OPTIMIZACIÓN 3D (LAZY LOADING)
+Archivos: frontend/src/components/pcb/PcbEditorWorkspace.tsx (+501 / -20)
+          frontend/src/components/pcb/Pcb3DViewerModal.tsx (+14)
+
+- Menú dedicado **`💾 Guardar PCB ▾`** con 4 acciones:
+  1. Guardar diseño PCB en PC Local (`.magia.pcb.json`).
+  2. Abrir diseño PCB desde PC Local (`.magia.pcb.json` / `.magia.json`).
+  3. Guardar en la Nube / Proyecto actual (sincronizado con `SimulatorPage`).
+  4. Exportar archivo nativo KiCad (`.kicad_pcb`).
+- Barra de herramientas ampliada:
+  * Botones Deshacer / Rehacer + atajos de teclado `Ctrl+Z` / `Ctrl+Y`.
+  * Herramienta `Taladro M3` (colocación puntual con clic) y botón rápido
+    `4× M3` (4 esquinas automáticas).
+  * Herramienta `Texto Silk` con campo editable para serigrafía `F.SilkS`.
+  * Herramienta `Medir (M)`: regla/calibrador interactivo en vivo con cálculo
+    de distancia en milímetros (`mm`) y milésimas de pulgada (`mil`), más
+    desglose ΔX / ΔY.
+  * Renderizado SVG y eliminación directa de taladros M3 y textos de serigrafía.
+- Visor 3D (`Pcb3DViewerModal.tsx`):
+  * Renderiza los taladros de montaje M3 (anillo metálico + perforación de
+    3.2 mm) tanto en la textura superior (Top) como inferior (Bottom).
+  * Cargado mediante `React.lazy` + `<Suspense fallback={null}>` desde
+    `PcbEditorWorkspace.tsx`, separando `Pcb3DViewerModal` y `Three.js` en
+    chunks independientes que solo se descargan cuando el usuario abre la Vista 3D.
+
+
+4. PRUEBAS AUTOMATIZADAS Y VERIFICACIÓN DE COMPILACIÓN
+--------------------------------------------------------------------------------
+Archivo de pruebas ampliado: frontend/src/lib/__tests__/pcbEditor.test.ts (+131 / -2)
+
+Nuevas pruebas añadidas:
+- Test 7: Verificación completa del historial Undo/Redo PCB y serialización /
+  deserialización round-trip del formato dedicado `.magia.pcb.json`
+  (preservando `mountingHoles`, `silkscreen`, `tracks`, `vias`, nombre y revisión).
+- Test 8: Verificación de `4× M3` en Excellon `.drl` (`C3.200`), Net Classes
+  automáticas (`0.80 mm` para `GND`/`VCC` vs `0.35 mm` para señal en Auto-Router)
+  y exportación `.kicad_pcb` validada con `validateSExpressionBalance`.
+
+Resultados de ejecución secuencial de toda la suite:
+  1. kicadSchematic.test.ts      -> 29/29 PASS
+  2. canvasEditorEngine.test.ts  ->  6/6  PASS
+  3. pcbEditor.test.ts           ->  8/8  PASS
+  ------------------------------------------------
+  TOTAL PRUEBAS UNITARIAS        -> 43/43 PASS (100%)
+
+Verificación de tipos y compilación de producción (`frontend/`):
+  - Comando: `npx tsc --noEmit && npm run build`
+  - Errores TypeScript: 0
+  - Errores Vite build: 0 (1,435 módulos transformados en 26.75 s)
+  - Chunks relevantes generados:
+      * dist/assets/Pcb3DViewerModal-DOzvwrxk.js   16.21 kB (gzip:  6.08 kB)
+      * dist/assets/SimulatorPage-MjeNVpra.js     455.95 kB (gzip: 132.79 kB)
+      * dist/assets/vendor-three-BDLurMbi.js      531.48 kB (gzip: 131.53 kB)
+
+
+5. PROTECCIÓN DE ALCANCE Y CERO REGRESIONES
+--------------------------------------------------------------------------------
+- Sin modificaciones en `backend/`, `schema.prisma`, `SystemSetting`, Cursos,
+  Editor de Bloques, Editor de Código ni Conectar Hardware Real.
+- Hitos preservados al 100%: Simulador 60 FPS, conmutación Simulador ↔
+  Esquemático KiCad ↔ Diseño PCB, botón Sincronizar, Consola Serial UART
+  condicional, menú contextual de clic derecho (`3.3 V / 5 V` y `R/C/L`),
+  estiramiento de cables X/Y, librería Power (`GND`/`VCC`), tema Claro/Oscuro y
+  guardado `.magia.json` / Nube.
+================================================================================
+FIN DEL REPORTE
+================================================================================

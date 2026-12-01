@@ -77,15 +77,47 @@ class CreateCourseDto {
 }
 
 class CreateLessonDto {
-  @IsOptional() @IsString() id?: string;
-  @IsString() @IsNotEmpty() title: string;
-  @IsString() @IsNotEmpty() summary: string;
-  @IsOptional() @IsInt() @Min(1) durationMin?: number;
-  @IsOptional() @IsInt() @Min(5) xpReward?: number;
+  @IsOptional() @IsString() @MaxLength(80) id?: string;
+  @IsString() @IsNotEmpty() @MaxLength(180) title: string;
+  @IsString() @IsNotEmpty() @MaxLength(1200) summary: string;
+  @IsOptional() @IsInt() @Min(1) @Max(240) durationMin?: number;
+  @IsOptional() @IsInt() @Min(5) @Max(2000) xpReward?: number;
   @IsOptional() @IsBoolean() isPremium?: boolean;
-  @IsOptional() @IsString() labType?: string;
+  @IsOptional() @IsString() @MaxLength(80) labType?: string | null;
+  @IsOptional() @IsInt() @Min(0) @Max(500) sortOrder?: number;
+  @IsOptional() @IsString() @MaxLength(500) videoUrl?: string | null;
+  @IsOptional() @IsString() @MaxLength(30) videoDuration?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) wokwiUrl?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) simulideUrl?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) guidePdfUrl?: string | null;
+  @IsOptional() @Allow() labConfig?: Record<string, any> | null;
+  @IsOptional() @Allow() labTool?: Record<string, any> | null;
   @IsArray() theoryBlocks: string[];
-  @IsOptional() @Allow() questions?: Array<{
+  @IsOptional() @IsArray() @Allow() questions?: Array<{
+    prompt: string;
+    options: string[];
+    correctIndex: number;
+    explanation: string;
+  }>;
+}
+
+class UpdateLessonDto {
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(180) title?: string;
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(1200) summary?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(240) durationMin?: number;
+  @IsOptional() @IsInt() @Min(5) @Max(2000) xpReward?: number;
+  @IsOptional() @IsBoolean() isPremium?: boolean;
+  @IsOptional() @IsString() @MaxLength(80) labType?: string | null;
+  @IsOptional() @IsInt() @Min(0) @Max(500) sortOrder?: number;
+  @IsOptional() @IsString() @MaxLength(500) videoUrl?: string | null;
+  @IsOptional() @IsString() @MaxLength(30) videoDuration?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) wokwiUrl?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) simulideUrl?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) guidePdfUrl?: string | null;
+  @IsOptional() @Allow() labConfig?: Record<string, any> | null;
+  @IsOptional() @Allow() labTool?: Record<string, any> | null;
+  @IsOptional() @IsArray() theoryBlocks?: string[];
+  @IsOptional() @IsArray() @Allow() questions?: Array<{
     prompt: string;
     options: string[];
     correctIndex: number;
@@ -285,6 +317,16 @@ export class AcademyController {
     @Body() dto: CreateLessonDto,
   ) {
     return this.academyService.createLesson(courseId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.admin)
+  @Patch('admin/lessons/:lessonId')
+  adminUpdateLesson(
+    @Param('lessonId') lessonId: string,
+    @Body() dto: UpdateLessonDto,
+  ) {
+    return this.academyService.updateLesson(lessonId, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

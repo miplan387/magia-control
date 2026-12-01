@@ -65,17 +65,36 @@ export type ComponentSymbolType =
   | 'logic_analyzer'
   | 'generic';
 
+export type ComponentPinElectricalType =
+  | 'power_in'
+  | 'power_out'
+  | 'input'
+  | 'output'
+  | 'bidirectional'
+  | 'passive';
+
 export interface ComponentPinDef {
   id: string;
   label: string;
   side: ComponentPinSide;
   type: ComponentPinType;
+  electricalType?: ComponentPinElectricalType;
+}
+
+export interface CustomPcbFootprintSpec {
+  layout: 'dil' | 'single_row' | 'quad';
+  pitchMm: number;
+  rowSpacingMm: number;
+  bodyWidthMm: number;
+  bodyHeightMm: number;
+  bodyDepthMm?: number;
 }
 
 export interface ElectronicComponentDef {
   id: string;
   name: string;
   shortLabel: string;
+  refPrefix?: string;
   category: ComponentCategory;
   libraryName: string;
   symbolType: ComponentSymbolType;
@@ -83,6 +102,7 @@ export interface ElectronicComponentDef {
   width: number;
   height: number;
   accentColor: string;
+  pcbFootprint?: CustomPcbFootprintSpec;
   pins: ComponentPinDef[];
   defaultParams: Record<string, string | number | boolean>;
   datasheetUrl?: string;
@@ -168,32 +188,51 @@ export const BUILTIN_ELECTRONIC_COMPONENTS: ElectronicComponentDef[] = [
   // =========================================================================
   {
     id: 'mcu_esp32_devkit',
-    name: 'ESP32 DevKit V1',
-    shortLabel: 'ESP32 DevKit',
+    name: 'ESP32 DevKit V1 (30 Pines)',
+    shortLabel: 'ESP32 DevKit V1',
+    refPrefix: 'U',
     category: 'MCU',
     libraryName: 'MagIA Core MCU',
     symbolType: 'mcu',
-    description: 'Microcontrolador dual-core Wi-Fi + BLE 3.3V con ADC de 12 bits y PWM LEDC.',
-    width: 170,
-    height: 150,
+    description: 'DOIT ESP32 DevKit V1 real de 30 pines (15×2, paso 2.54 mm): dual-core Wi-Fi + BLE 3.3V, ADC 12 bits, DAC, UART0/UART2, SPI e I2C.',
+    width: 180,
+    height: 320,
     accentColor: '#00F5D4',
     defaultParams: { voltageV: 3.3, boardId: 'esp32_devkit_v1' },
-    tags: ['esp32', 'wifi', 'ble', 'mcu', '3.3v'],
+    tags: ['esp32', 'devkit', '30p', 'wifi', 'ble', 'mcu', '3.3v'],
     pins: [
-      { id: '3V3', label: '3V3', side: 'left', type: 'power' },
-      { id: 'GND', label: 'GND', side: 'left', type: 'gnd' },
-      { id: 'D2', label: 'D2/LED', side: 'left', type: 'digital' },
-      { id: 'D4', label: 'D4', side: 'left', type: 'digital' },
-      { id: 'D5', label: 'D5', side: 'left', type: 'digital' },
-      { id: 'D18', label: 'D18', side: 'left', type: 'digital' },
-      { id: 'D34', label: 'A0/D34', side: 'left', type: 'analog' },
-      { id: 'VIN', label: '5V/VIN', side: 'right', type: 'power' },
-      { id: 'D13', label: 'D13', side: 'right', type: 'digital' },
-      { id: 'D14', label: 'D14', side: 'right', type: 'digital' },
-      { id: 'D21', label: 'D21/SDA', side: 'right', type: 'signal' },
-      { id: 'D22', label: 'D22/SCL', side: 'right', type: 'signal' },
-      { id: 'D25', label: 'D25/DAC', side: 'right', type: 'analog' },
-      { id: 'D27', label: 'D27', side: 'right', type: 'digital' },
+      // Columna izquierda (15 pines reales, de arriba hacia abajo)
+      { id: 'EN', label: 'EN', side: 'left', type: 'digital', electricalType: 'input' },
+      { id: 'VP', label: 'VP/IO36', side: 'left', type: 'analog', electricalType: 'input' },
+      { id: 'VN', label: 'VN/IO39', side: 'left', type: 'analog', electricalType: 'input' },
+      { id: 'D34', label: 'D34', side: 'left', type: 'analog', electricalType: 'input' },
+      { id: 'D35', label: 'D35', side: 'left', type: 'analog', electricalType: 'input' },
+      { id: 'D32', label: 'D32', side: 'left', type: 'analog', electricalType: 'bidirectional' },
+      { id: 'D33', label: 'D33', side: 'left', type: 'analog', electricalType: 'bidirectional' },
+      { id: 'D25', label: 'D25/DAC', side: 'left', type: 'analog', electricalType: 'bidirectional' },
+      { id: 'D26', label: 'D26/DAC', side: 'left', type: 'analog', electricalType: 'bidirectional' },
+      { id: 'D27', label: 'D27', side: 'left', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D14', label: 'D14', side: 'left', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D12', label: 'D12', side: 'left', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D13', label: 'D13', side: 'left', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'GND', label: 'GND', side: 'left', type: 'gnd', electricalType: 'power_in' },
+      { id: 'VIN', label: 'VIN', side: 'left', type: 'power', electricalType: 'power_in' },
+      // Columna derecha (15 pines reales, de arriba hacia abajo)
+      { id: 'D23', label: 'D23', side: 'right', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D22', label: 'D22/SCL', side: 'right', type: 'signal', electricalType: 'bidirectional' },
+      { id: 'TX0', label: 'TX0/IO1', side: 'right', type: 'signal', electricalType: 'bidirectional' },
+      { id: 'RX0', label: 'RX0/IO3', side: 'right', type: 'signal', electricalType: 'bidirectional' },
+      { id: 'D21', label: 'D21/SDA', side: 'right', type: 'signal', electricalType: 'bidirectional' },
+      { id: 'D19', label: 'D19', side: 'right', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D18', label: 'D18', side: 'right', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D5', label: 'D5', side: 'right', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'TX2', label: 'TX2/IO17', side: 'right', type: 'signal', electricalType: 'bidirectional' },
+      { id: 'RX2', label: 'RX2/IO16', side: 'right', type: 'signal', electricalType: 'bidirectional' },
+      { id: 'D4', label: 'D4', side: 'right', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D2', label: 'D2/LED', side: 'right', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'D15', label: 'D15', side: 'right', type: 'digital', electricalType: 'bidirectional' },
+      { id: 'GND2', label: 'GND', side: 'right', type: 'gnd', electricalType: 'power_in' },
+      { id: '3V3', label: '3V3', side: 'right', type: 'power', electricalType: 'power_out' },
     ],
   },
   {

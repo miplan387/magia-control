@@ -96,6 +96,11 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { KiCadSchematicModal } from '../components/simulator/KiCadSchematicModal';
 import { renderHighResComponentArtwork } from '../components/simulator/HighResComponentArtwork';
+import { ComponentCreatorModal } from '../components/simulator/ComponentCreatorModal';
+import {
+  loadUserCustomComponents,
+  saveUserCustomComponents,
+} from '../lib/customComponentLibrary';
 import { PcbEditorWorkspace } from '../components/pcb/PcbEditorWorkspace';
 import { syncSchematicToPcbState } from '../lib/pcb/pcbEngine';
 import { createDefaultPcbDocumentState, parsePcbDocumentState } from '../lib/pcb/pcbTypes';
@@ -3049,10 +3054,17 @@ export const SimulatorPage: React.FC = () => {
     else if (m === 'velxio') setWorkbenchMode('velxio');
   }, [searchParams]);
 
-  // Catálogo dinámico (Built-in + ide.customComponentLibraries + ide.customHardwareModules)
+  // Catálogo dinámico (Built-in + ide.customComponentLibraries + ide.customHardwareModules + librería local de usuario)
   const [customLibComponents, setCustomLibComponents] = useState<ElectronicComponentDef[]>([]);
   const [customHwComponents, setCustomHwComponents] = useState<ElectronicComponentDef[]>([]);
+  const [userCustomComponents, setUserCustomComponents] = useState<ElectronicComponentDef[]>(() =>
+    loadUserCustomComponents(),
+  );
   const [adminLibModalOpen, setAdminLibModalOpen] = useState(false);
+  const [componentCreatorState, setComponentCreatorState] = useState<{
+    open: boolean;
+    tab: 'create' | 'import' | 'manage';
+  }>({ open: false, tab: 'create' });
 
   useEffect(() => {
     let mounted = true;
@@ -3073,8 +3085,13 @@ export const SimulatorPage: React.FC = () => {
   }, []);
 
   const fullCatalog = useMemo<ElectronicComponentDef[]>(
-    () => [...BUILTIN_ELECTRONIC_COMPONENTS, ...customLibComponents, ...customHwComponents],
-    [customLibComponents, customHwComponents],
+    () => [
+      ...BUILTIN_ELECTRONIC_COMPONENTS,
+      ...customLibComponents,
+      ...customHwComponents,
+      ...userCustomComponents,
+    ],
+    [customLibComponents, customHwComponents, userCustomComponents],
   );
 
   const catalogMap = useMemo(() => {
@@ -6039,7 +6056,7 @@ export const SimulatorPage: React.FC = () => {
                     Componentes ({filteredCatalog.length})
                   </Typography>
                   {user?.role === 'admin' && (
-                    <Tooltip title="Administrar Librerías de Componentes (JSON / Crear)" arrow>
+                    <Tooltip title="Administrar Librerías Globales (SystemSetting)" arrow>
                       <Button
                         size="small"
                         variant="outlined"
@@ -6048,10 +6065,33 @@ export const SimulatorPage: React.FC = () => {
                         onClick={() => setAdminLibModalOpen(true)}
                         sx={{ fontSize: '0.7rem', px: 1 }}
                       >
-                        Librerías
+                        Admin
                       </Button>
                     </Tooltip>
                   )}
+                </Box>
+
+                <Box sx={{ display: 'flex', gap: 0.75 }}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="primary"
+                    fullWidth
+                    startIcon={<AddRoundedIcon />}
+                    onClick={() => setComponentCreatorState({ open: true, tab: 'create' })}
+                    sx={{ fontSize: '0.72rem', fontWeight: 800, py: 0.45 }}
+                  >
+                    Crear Componente
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="secondary"
+                    onClick={() => setComponentCreatorState({ open: true, tab: 'import' })}
+                    sx={{ fontSize: '0.72rem', fontWeight: 800, py: 0.45, flexShrink: 0 }}
+                  >
+                    Importar
+                  </Button>
                 </Box>
 
                 <TextField
@@ -8844,6 +8884,19 @@ export const SimulatorPage: React.FC = () => {
         zIndex={kicadModalZ}
         onFocus={handleFocusKiCadModal}
         onNotify={(msg) => setToastMsg(msg)}
+      />
+
+      {/* MODAL CREADOR / EDITOR VISUAL DE COMPONENTES E IMPORTADOR DE LIBRERÍAS */}
+      <ComponentCreatorModal
+        open={componentCreatorState.open}
+        initialTab={componentCreatorState.tab}
+        userComponents={userCustomComponents}
+        onClose={() => setComponentCreatorState((prev) => ({ ...prev, open: false }))}
+        onChangeUserComponents={(nextList, feedback) => {
+          setUserCustomComponents(nextList);
+          saveUserCustomComponents(nextList);
+          setToastMsg(feedback);
+        }}
       />
 
       {/* MODAL ADMINISTRADOR DE LIBRERÍAS DE COMPONENTES */}

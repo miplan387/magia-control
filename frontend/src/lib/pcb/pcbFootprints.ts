@@ -242,17 +242,105 @@ export function isPhysicalPcbComponent(def: ElectronicComponentDef | undefined):
 export function resolveFootprintForDef(def: ElectronicComponentDef): PcbFootprintDef {
   const pins = def.pins || [];
 
+  // 0. HUELLA PERSONALIZADA EXPLÍCITA (Creador de Componentes / Importación .kicad_mod / JSON)
+  if (def.pcbFootprint) {
+    const fp = def.pcbFootprint;
+    const pitchMm = Math.max(0.5, Math.min(10.16, Number(fp.pitchMm) || 2.54));
+    const bodyW = Math.max(4.0, Number(fp.bodyWidthMm) || 12.0);
+    const bodyH = Math.max(4.0, Number(fp.bodyHeightMm) || 16.0);
+    const bodyD = Math.max(1.5, Number(fp.bodyDepthMm) || 4.5);
+    const cleanId = def.shortLabel.replace(/[^a-zA-Z0-9_-]+/g, '_') || def.id;
+
+    if (fp.layout === 'single_row') {
+      return buildInlineHeaderFootprint({
+        footprintId: `Custom:${cleanId}_1x${pins.length}_P${pitchMm}mm`,
+        packageName: `${cleanId}_1x${pins.length}`,
+        description: `Huella personalizada 1 fila (${pins.length} pines, paso ${pitchMm} mm)`,
+        pins,
+        pitchMm,
+        bodyWidthMm: bodyH,
+        bodyDepthMm: bodyD,
+        modelType: 'ic_dip',
+      });
+    }
+
+    if (fp.layout === 'quad') {
+      const pads: PcbPadDef[] = [];
+      const perSide = Math.max(1, Math.ceil(pins.length / 4));
+      const span = (perSide - 1) * pitchMm;
+      const halfW = bodyW / 2 + 1.0;
+      const halfH = bodyH / 2 + 1.0;
+      pins.forEach((p, idx) => {
+        const sideIdx = Math.floor(idx / perSide) % 4;
+        const localIdx = idx % perSide;
+        const offset = -span / 2 + localIdx * pitchMm;
+        let relXMm = 0;
+        let relYMm = 0;
+        if (sideIdx === 0) {
+          relXMm = -halfW;
+          relYMm = offset;
+        } else if (sideIdx === 1) {
+          relXMm = offset;
+          relYMm = halfH;
+        } else if (sideIdx === 2) {
+          relXMm = halfW;
+          relYMm = -offset;
+        } else {
+          relXMm = -offset;
+          relYMm = -halfH;
+        }
+        pads.push({
+          pinId: p.id,
+          padNumber: String(idx + 1),
+          relXMm: round3(relXMm),
+          relYMm: round3(relYMm),
+          drillMm: pitchMm >= 2.0 ? 0.85 : 0,
+          padWidthMm: Math.min(1.7, pitchMm * 0.68),
+          padHeightMm: Math.min(1.7, pitchMm * 0.68),
+          shape: idx === 0 ? 'rect' : 'circle',
+          isPin1: idx === 0,
+        });
+      });
+      return {
+        footprintId: `Custom:${cleanId}_QFP-${pins.length}_P${pitchMm}mm`,
+        packageName: `${cleanId}_QFP-${pins.length}`,
+        description: `Huella personalizada 4 lados (${pins.length} pines, paso ${pitchMm} mm)`,
+        pads,
+        bodyWidthMm: bodyW,
+        bodyHeightMm: bodyH,
+        bodyDepthMm: bodyD,
+        modelType: 'ic_dip',
+        silkscreenLinesMm: makeBoxLines(bodyW, bodyH),
+        courtyardWidthMm: round3(bodyW + 4.0),
+        courtyardHeightMm: round3(bodyH + 4.0),
+      };
+    }
+
+    return buildDualRowModuleFootprint({
+      footprintId: `Custom:${cleanId}_DIL-${pins.length}_P${pitchMm}mm`,
+      packageName: `${cleanId}_DIL-${pins.length}`,
+      description: `Huella personalizada DIL (${pins.length} pines, paso ${pitchMm} mm, sep. ${fp.rowSpacingMm} mm)`,
+      pins,
+      rowSpacingMm: Math.max(2.54, Number(fp.rowSpacingMm) || 7.62),
+      pitchMm,
+      bodyWidthMm: bodyW,
+      bodyHeightMm: bodyH,
+      bodyDepthMm: bodyD,
+      modelType: 'ic_dip',
+    });
+  }
+
   // 1. MICROCONTROLADORES Y TARJETAS DE DESARROLLO
   if (def.id === 'mcu_esp32_devkit') {
     return buildDualRowModuleFootprint({
       footprintId: 'Module:ESP32_DevKit_V1',
       packageName: 'ESP32_DevKit_V1',
-      description: 'Módulo ESP32 DevKit V1 (paso 2.54 mm, separación 25.4 mm)',
+      description: 'Módulo DOIT ESP32 DevKit V1 real de 30 pines (15×2, paso 2.54 mm, separación 25.4 mm)',
       pins,
       rowSpacingMm: 25.4,
       pitchMm: 2.54,
       bodyWidthMm: 28.0,
-      bodyHeightMm: 48.0,
+      bodyHeightMm: 51.5,
       bodyDepthMm: 11.5,
       modelType: 'mcu_esp32',
     });

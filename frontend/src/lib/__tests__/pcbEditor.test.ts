@@ -1,6 +1,11 @@
 import { BUILTIN_ELECTRONIC_COMPONENTS } from '../electronicComponentsCatalog';
 import type { CircuitWire, ElectronicComponentDef, PlacedComponent } from '../electronicComponentsCatalog';
 import {
+  buildCustomElectronicComponent,
+  importExternalComponentLibrary,
+  mergeImportedComponents,
+} from '../customComponentLibrary';
+import {
   createDefaultTitleBlock,
   parseMagiaProjectFile,
   serializeMagiaProjectFile,
@@ -385,6 +390,10 @@ export function runAllPcbEditorTests(): { passed: number; total: number; details
         assertEqual(desc3D.components.length, 2, '2 modelos 3D generados (R1 y U1)');
         const r3d = desc3D.components.find((c) => c.refDes === 'R1')!;
         assertEqual(r3d.resistorBands?.length, 4, 'Resistencia 3D incluye 4 bandas de color EIA reales');
+        const esp3d = desc3D.components.find((c) => c.refDes === 'U1')!;
+        assertEqual(esp3d.defId, 'mcu_esp32_devkit', 'Descriptor 3D preserva defId de ESP32 para textura HD');
+        assertEqual(esp3d.packageName, 'ESP32_DevKit_V1', 'Descriptor 3D preserva packageName de ESP32');
+        assertOk(esp3d.pinLabels.length >= 10, 'Descriptor 3D incluye etiquetas de pines para serigrafía HD de ESP32');
 
         const topPose = compute3DCameraPose('top', desc3D.boardWidthMm, desc3D.boardHeightMm);
         const botPose = compute3DCameraPose('bottom', desc3D.boardWidthMm, desc3D.boardHeightMm);
@@ -524,6 +533,130 @@ export function runAllPcbEditorTests(): { passed: number; total: number; details
         assertOk(kicadPcb.includes('(gr_text "MAGIA PCB"'), 'Incluye texto de serigrafía F.SilkS');
         const balance = validateSExpressionBalance(kicadPcb);
         assertEqual(balance.balanced, true, `S-Expression .kicad_pcb debe estar balanceada (balance=${balance.depth})`);
+      },
+    },
+
+    // =========================================================================
+    // TEST 9: Auditoría de pinouts reales — ESP32 DOIT DevKit V1 (30 pines exactos)
+    // =========================================================================
+    {
+      name: 'Test 9 — ESP32 DOIT DevKit V1 tiene exactamente 30 pines reales (15×2), huella PCB 30 pads y 0 pines duplicados en el catálogo',
+      fn: () => {
+        const catalog = buildCatalogMap();
+        const esp32 = catalog.get('mcu_esp32_devkit')!;
+        assertOk(Boolean(esp32), 'ESP32 DevKit V1 existe en el catálogo');
+        assertEqual(esp32.pins.length, 30, 'ESP32 DevKit V1 tiene exactamente 30 pines');
+
+        const leftIds = esp32.pins.filter((p) => p.side === 'left').map((p) => p.id);
+        const rightIds = esp32.pins.filter((p) => p.side === 'right').map((p) => p.id);
+        assertEqual(
+          leftIds.join(','),
+          'EN,VP,VN,D34,D35,D32,D33,D25,D26,D27,D14,D12,D13,GND,VIN',
+          'Columna izquierda exacta de 15 pines del ESP32 DOIT DevKit V1',
+        );
+        assertEqual(
+          rightIds.join(','),
+          'D23,D22,TX0,RX0,D21,D19,D18,D5,TX2,RX2,D4,D2,D15,GND2,3V3',
+          'Columna derecha exacta de 15 pines del ESP32 DOIT DevKit V1',
+        );
+
+        const fpEsp = resolveFootprintForDef(esp32);
+        assertEqual(fpEsp.pads.length, 30, 'Huella PCB ESP32 DevKit V1 genera exactamente 30 pads');
+        const leftPads = fpEsp.pads.filter((p) => p.relXMm < 0);
+        const rightPads = fpEsp.pads.filter((p) => p.relXMm > 0);
+        assertEqual(leftPads.length, 15, '15 pads físicos en fila izquierda');
+        assertEqual(rightPads.length, 15, '15 pads físicos en fila derecha');
+        assertEqual(
+          Number((rightPads[0].relXMm - leftPads[0].relXMm).toFixed(2)),
+          25.4,
+          'Separación real entre filas = 25.4 mm',
+        );
+
+        // Auditoría de unicidad de IDs de pin en todo el catálogo integrado
+        for (const def of BUILTIN_ELECTRONIC_COMPONENTS) {
+          const unique = new Set(def.pins.map((p) => p.id));
+          assertEqual(
+            unique.size,
+            def.pins.length,
+            `El componente ${def.id} no debe tener IDs de pin duplicados`,
+          );
+        }
+      },
+    },
+
+    // =========================================================================
+    // TEST 10: Creador de Componentes Propios e Importador Externo (.json / .kicad_sym / .kicad_mod)
+    // =========================================================================
+    {
+      name: 'Test 10 — Creador Visual de Componentes (DIL/Quad) e Importador Externo (.json, .kicad_sym, .kicad_mod) sin sobrescribir built-ins',
+      fn: () => {
+        // 1) Creador de componente propio con huella Quad 8 pines
+        const customComp = buildCustomElectronicComponent({
+          name: 'Sensor BME280 Custom',
+          refPrefix: 'U',
+          category: 'SENSORS',
+          libraryName: 'Mis Sensores',
+          description: 'Sensor I2C de presión y humedad',
+          symbolType: 'ic_dip',
+          accentColor: '#00F5D4',
+          width: 150,
+          height: 110,
+          layout: 'quad',
+          pins: [
+            { id: 'VCC', label: 'VCC', electricalType: 'power_in' },
+            { id: 'GND', label: 'GND', electricalType: 'power_in' },
+            { id: 'SDA', label: 'SDA', electricalType: 'bidirectional' },
+            { id: 'SCL', label: 'SCL', electricalType: 'input' },
+            { id: 'CSB', label: 'CSB', electricalType: 'input' },
+            { id: 'SDO', label: 'SDO', electricalType: 'output' },
+            { id: 'INT1', label: 'INT1', electricalType: 'output' },
+            { id: 'INT2', label: 'INT2', electricalType: 'output' },
+          ],
+          pitchMm: 1.27,
+          rowSpacingMm: 7.62,
+          bodyWidthMm: 10,
+          bodyHeightMm: 10,
+        });
+        assertEqual(customComp.pins.length, 8, 'Componente personalizado creado con 8 pines');
+        const customFp = resolveFootprintForDef(customComp);
+        assertEqual(customFp.pads.length, 8, 'Huella PCB Quad personalizada genera 8 pads');
+
+        // 2) Importador .kicad_sym
+        const sampleSym = `(kicad_symbol_lib (version 20231120)
+          (symbol "ADS1115"
+            (property "Reference" "U")
+            (property "Description" "ADC I2C 16-bit")
+            (pin power_in line (at 0 0 0) (length 2.54) (name "VDD") (number "1"))
+            (pin power_in line (at 0 -2.54 0) (length 2.54) (name "GND") (number "2"))
+            (pin bidirectional line (at 0 -5.08 0) (length 2.54) (name "SDA") (number "3"))
+            (pin input line (at 0 -7.62 0) (length 2.54) (name "SCL") (number "4"))
+          )
+        )`;
+        const symRes = importExternalComponentLibrary(sampleSym, 'ads1115.kicad_sym');
+        assertEqual(symRes.ok, true, 'Parser .kicad_sym válido');
+        assertEqual(symRes.components.length, 1, 'Extrae 1 símbolo ADS1115');
+        assertEqual(symRes.components[0].pins.length, 4, 'ADS1115 tiene 4 pines importados');
+
+        // 3) Importador .kicad_mod
+        const sampleMod = `(footprint "SOT-23-5_Test"
+          (pad "1" smd rect (at -1.3 -0.95) (size 0.6 1.1) (layers "F.Cu"))
+          (pad "2" smd rect (at -1.3 0.0) (size 0.6 1.1) (layers "F.Cu"))
+          (pad "3" smd rect (at -1.3 0.95) (size 0.6 1.1) (layers "F.Cu"))
+          (pad "4" smd rect (at 1.3 0.95) (size 0.6 1.1) (layers "F.Cu"))
+          (pad "5" smd rect (at 1.3 -0.95) (size 0.6 1.1) (layers "F.Cu"))
+        )`;
+        const modRes = importExternalComponentLibrary(sampleMod, 'sot23.kicad_mod');
+        assertEqual(modRes.ok, true, 'Parser .kicad_mod válido');
+        assertEqual(modRes.components[0].pins.length, 5, 'Huella .kicad_mod extrae 5 pads');
+
+        // 4) Protección de built-ins al fusionar
+        const merged = mergeImportedComponents([], [
+          { ...customComp, id: 'mcu_esp32_devkit' },
+        ]);
+        assertOk(
+          merged[0].id !== 'mcu_esp32_devkit',
+          'mergeImportedComponents renombra IDs colisionados para no sobrescribir built-ins',
+        );
       },
     },
   ];
