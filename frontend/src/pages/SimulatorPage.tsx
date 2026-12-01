@@ -6236,21 +6236,50 @@ export const SimulatorPage: React.FC = () => {
                     color: active ? '#F8FAFC' : '#94A3B8',
                   });
                   const rowSx = {
-                    px: 1.25,
-                    py: 0.45,
-                    borderBottom: '1px solid rgba(51, 65, 85, 0.65)',
-                    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                    px: 1.1,
+                    py: 0.48,
+                    minHeight: 38,
+                    borderRadius: 1.75,
+                    border: '1px solid rgba(51, 65, 85, 0.85)',
+                    backgroundColor: 'rgba(13, 24, 40, 0.95)',
+                    boxShadow: '0 1px 4px rgba(0, 0, 0, 0.28)',
                     display: 'flex',
                     flexWrap: 'wrap' as const,
                     alignItems: 'center',
                     gap: 0.65,
                     flexShrink: 0,
                   };
+                  const rowTagSx = {
+                    px: 0.75,
+                    py: 0.18,
+                    borderRadius: 1,
+                    fontSize: '0.62rem',
+                    fontWeight: 900,
+                    letterSpacing: 0.7,
+                    textTransform: 'uppercase' as const,
+                    color: '#00F5D4',
+                    backgroundColor: 'rgba(0, 245, 212, 0.1)',
+                    border: '1px solid rgba(0, 245, 212, 0.28)',
+                    userSelect: 'none' as const,
+                    flexShrink: 0,
+                  };
 
                   return (
-                    <Box sx={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 0.6,
+                        p: 0.75,
+                        backgroundColor: 'rgba(6, 17, 27, 0.98)',
+                        borderBottom: '1px solid rgba(0, 245, 212, 0.22)',
+                        flexShrink: 0,
+                      }}
+                    >
                       {/* FILA 1: ARCHIVO E HISTORIAL (Guardar -> Abrir Esquema -> Deshacer -> Rehacer -> Limpiar) */}
                       <Box sx={rowSx}>
+                        <Box sx={rowTagSx}>Archivo</Box>
+                        <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.45)', my: 0.25 }} />
                         <Button
                           size="small"
                           disabled={savingCircuit}
@@ -6316,7 +6345,9 @@ export const SimulatorPage: React.FC = () => {
                       </Box>
 
                       {/* FILA 2: MODOS DE LIENZO, SINCRONIZACIÓN Y EXPORTACIÓN */}
-                      <Box sx={rowSx}>
+                      <Box sx={{ ...rowSx, borderColor: 'rgba(0, 245, 212, 0.32)' }}>
+                        <Box sx={rowTagSx}>Modos</Box>
+                        <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.45)', my: 0.25 }} />
                         <ToggleButtonGroup
                           size="small"
                           exclusive
@@ -6435,6 +6466,8 @@ export const SimulatorPage: React.FC = () => {
                       {canvasViewMode !== 'pcb' && (
                       <Box sx={{ ...rowSx, justifyContent: 'space-between' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.65 }}>
+                          <Box sx={rowTagSx}>Control</Box>
+                          <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.45)', my: 0.25 }} />
                           {/* Zoom -, %, +, Centrar */}
                           <Box
                             sx={{
@@ -6646,12 +6679,14 @@ export const SimulatorPage: React.FC = () => {
                       <Box
                         sx={{
                           ...rowSx,
-                          backgroundColor: 'rgba(11, 20, 34, 0.98)',
-                          borderBottom: '1px solid rgba(51, 65, 85, 0.9)',
+                          backgroundColor: 'rgba(10, 20, 34, 0.98)',
+                          borderColor: 'rgba(71, 85, 105, 0.85)',
                           justifyContent: 'space-between',
                         }}
                       >
                         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
+                          <Box sx={rowTagSx}>Lienzo</Box>
+                          <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.45)', my: 0.25 }} />
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                             <CableRoundedIcon sx={{ fontSize: 15, color: '#94A3B8' }} />
                             <Typography variant="caption" fontWeight={700} sx={{ color: '#CBD5E1', fontSize: '0.71rem' }}>
@@ -7901,11 +7936,30 @@ export const SimulatorPage: React.FC = () => {
                       ))
                     )}
                   </Box>
-                  <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
-                    {workbenchMode === 'schematic'
-                      ? 'Arrastra componentes · Clic en 2 pines para cablear · Rueda para Zoom'
-                      : 'Clic en Pulsadores/Switches para conmutar · Clic en Instrumentos para abrir panel'}
-                  </Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                      <Chip
+                        size="small"
+                        label={`Símbolos: ${components.filter((c) => c.defId !== 'conn_junction_node').length}`}
+                        sx={{ height: 20, fontSize: '0.67rem', fontWeight: 800, fontFamily: 'monospace', backgroundColor: 'rgba(30,41,59,0.9)', color: '#E2E8F0' }}
+                      />
+                      <Chip
+                        size="small"
+                        label={`Cables/Redes: ${wires.length}`}
+                        sx={{ height: 20, fontSize: '0.67rem', fontWeight: 800, fontFamily: 'monospace', backgroundColor: 'rgba(30,41,59,0.9)', color: '#38BDF8' }}
+                      />
+                      <Chip
+                        size="small"
+                        label={`Nodos: ${components.filter((c) => c.defId === 'conn_junction_node').length}`}
+                        sx={{ height: 20, fontSize: '0.67rem', fontWeight: 800, fontFamily: 'monospace', backgroundColor: 'rgba(30,41,59,0.9)', color: '#00F5D4' }}
+                      />
+                    </Box>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
+                      {workbenchMode === 'schematic'
+                        ? 'Arrastra componentes · Clic en 2 pines para cablear · Rueda para Zoom'
+                        : 'Clic en Pulsadores/Switches para conmutar · Clic en Instrumentos para abrir panel'}
+                    </Typography>
+                  </Box>
                 </Box>
                 )}
               </Paper>

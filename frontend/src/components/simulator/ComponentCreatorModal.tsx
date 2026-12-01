@@ -32,6 +32,7 @@ import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import {
   buildCustomElectronicComponent,
   importExternalComponentLibrary,
+  importMultipleExternalFiles,
   mergeImportedComponents,
 } from '../../lib/customComponentLibrary';
 import type { CustomComponentPinDraft } from '../../lib/customComponentLibrary';
@@ -120,6 +121,7 @@ export const ComponentCreatorModal: React.FC<ComponentCreatorModalProps> = ({
   const [importText, setImportText] = useState('');
   const [importFilename, setImportFilename] = useState('');
   const [importPreview, setImportPreview] = useState<ElectronicComponentDef[]>([]);
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -254,11 +256,13 @@ export const ComponentCreatorModal: React.FC<ComponentCreatorModalProps> = ({
     setImportText(text);
     setErrorMsg(null);
     setInfoMsg(null);
+    setImportWarnings([]);
     if (!text.trim()) {
       setImportPreview([]);
       return;
     }
     const res = importExternalComponentLibrary(text, fname);
+    setImportWarnings(res.warnings || []);
     if (!res.ok) {
       setImportPreview([]);
       setErrorMsg(res.error || 'Archivo inválido.');
@@ -270,19 +274,44 @@ export const ComponentCreatorModal: React.FC<ComponentCreatorModalProps> = ({
     );
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 512 * 1024) {
-      setErrorMsg('El archivo supera el límite máximo de 512 KB.');
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files || []);
+    if (fileList.length === 0) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setImportWarnings([]);
+
+    if (fileList.length === 1) {
+      const file = fileList[0];
+      if (file.size > 512 * 1024) {
+        setErrorMsg('El archivo supera el límite máximo de 512 KB.');
+        return;
+      }
+      setImportFilename(file.name);
+      const content = await file.text();
+      handleAnalyzeImport(content, file.name);
       return;
     }
-    setImportFilename(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      handleAnalyzeImport(String(reader.result || ''), file.name);
-    };
-    reader.readAsText(file);
+
+    // Selección múltiple o carpeta .pretty
+    const loaded: Array<{ name: string; content: string }> = [];
+    for (const f of fileList.slice(0, 60)) {
+      if (f.size <= 512 * 1024) {
+        loaded.push({ name: f.name, content: await f.text() });
+      }
+    }
+    setImportFilename(`${loaded.length} archivo(s) seleccionados`);
+    const batch = importMultipleExternalFiles(loaded);
+    setImportWarnings(batch.warnings || []);
+    if (!batch.ok) {
+      setImportPreview([]);
+      setErrorMsg(batch.error || 'No se pudieron importar los archivos seleccionados.');
+      return;
+    }
+    setImportPreview(batch.components);
+    setInfoMsg(
+      `✅ Lote analizado: ${batch.components.length} componente(s) listos para incorporar al catálogo.`,
+    );
   };
 
   const handleConfirmImport = () => {
@@ -669,21 +698,46 @@ export const ComponentCreatorModal: React.FC<ComponentCreatorModalProps> = ({
         {tab === 'import' && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <Alert severity="info">
-              Formatos soportados: <strong>MagIA-Control (.json)</strong>, librerías de símbolos KiCad (
-              <strong>.kicad_sym</strong>) y huellas KiCad (<strong>.kicad_mod</strong>). Las librerías base nunca se sobrescriben.
+              Formatos abiertos soportados: <strong>MagIA-Control (.json)</strong>, símbolos KiCad modernos (
+              <strong>.kicad_sym</strong>) y huellas KiCad (<strong>.kicad_mod</strong> o carpetas <strong>.pretty</strong>).
+              Los formatos heredados KiCad 4/5 (<code>.lib</code>, <code>.dcm</code>, <code>.mod</code>) se detectan con aviso. Las librerías base nunca se sobrescriben.
             </Alert>
-            <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap' }}>
               <Button variant="contained" component="label" startIcon={<UploadFileRoundedIcon />}>
-                Seleccionar Archivo (.json / .kicad_sym / .kicad_mod)
+                Seleccionar Archivo(s) (.json / .kicad_sym / .kicad_mod)
                 <input
                   type="file"
                   hidden
-                  accept=".json,.kicad_sym,.kicad_mod,.txt"
-                  onChange={handleFileUpload}
+                  multiple
+                  accept=".json,.kicad_sym,.kicad_mod,.lib,.dcm,.mod,.txt"
+                  onChange={(e) => {
+                    void handleFileUpload(e);
+                  }}
+                />
+              </Button>
+              <Button variant="outlined" color="secondary" component="label" startIcon={<UploadFileRoundedIcon />}>
+                Importar Carpeta .pretty
+                <input
+                  type="file"
+                  hidden
+                  multiple
+                  {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+                  onChange={(e) => {
+                    void handleFileUpload(e);
+                  }}
                 />
               </Button>
               {importFilename && <Chip size="small" label={importFilename} color="primary" />}
             </Box>
+            {importWarnings.length > 0 && (
+              <Alert severity="warning">
+                {importWarnings.slice(0, 4).map((w, i) => (
+                  <Typography key={i} variant="caption" display="block">
+                    • {w}
+                  </Typography>
+                ))}
+              </Alert>
+            )}
             <TextField
               label="O pega aquí el contenido JSON / .kicad_sym / .kicad_mod"
               multiline
@@ -697,7 +751,7 @@ export const ComponentCreatorModal: React.FC<ComponentCreatorModalProps> = ({
             {importPreview.length > 0 && (
               <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2.5 }}>
                 <Typography variant="subtitle2" fontWeight={800} sx={{ mb: 1 }}>
-                  Vista previa de componentes a importar ({importPreview.length}):
+                  Vista previa de componentes detectados ({importPreview.length}):
                 </Typography>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                   {importPreview.map((c) => (
@@ -706,7 +760,7 @@ export const ComponentCreatorModal: React.FC<ComponentCreatorModalProps> = ({
                       size="small"
                       color="success"
                       variant="outlined"
-                      label={`${c.name} (${c.pins.length} pines)`}
+                      label={`${c.name} · ${c.pins.length} pines · ${c.pcbFootprint?.pitchMm ?? 2.54} mm`}
                     />
                   ))}
                 </Box>

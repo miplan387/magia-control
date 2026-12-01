@@ -3,6 +3,7 @@ import type { CircuitWire, ElectronicComponentDef, PlacedComponent } from '../el
 import {
   buildCustomElectronicComponent,
   importExternalComponentLibrary,
+  importMultipleExternalFiles,
   mergeImportedComponents,
 } from '../customComponentLibrary';
 import {
@@ -649,7 +650,22 @@ export function runAllPcbEditorTests(): { passed: number; total: number; details
         assertEqual(modRes.ok, true, 'Parser .kicad_mod válido');
         assertEqual(modRes.components[0].pins.length, 5, 'Huella .kicad_mod extrae 5 pads');
 
-        // 4) Protección de built-ins al fusionar
+        // 4) Detección explícita de formato legado KiCad 4/5 (.lib / .dcm / .mod)
+        const legacyRes = importExternalComponentLibrary('EESchema-LIBRARY Version 2.4\n#End Library', 'old_parts.lib');
+        assertEqual(legacyRes.ok, false, 'Formato legado KiCad 4/5 (.lib) rechazado con aviso claro');
+        assertEqual(legacyRes.format, 'legacy_kicad', 'Formato detectado como legacy_kicad');
+        assertOk(Boolean(legacyRes.error?.includes('KiCad 4/5')), 'Mensaje sugiere exportar a formato moderno');
+
+        // 5) Importación múltiple / carpeta .pretty con mezcla de archivo válido + legado
+        const batchRes = importMultipleExternalFiles([
+          { name: 'sot23.kicad_mod', content: sampleMod },
+          { name: 'old.mod', content: 'PCBNEW-LibModule-V1' },
+        ]);
+        assertEqual(batchRes.ok, true, 'Lote .pretty importa huellas válidas aunque haya archivos legados');
+        assertEqual(batchRes.components.length, 1, 'Lote extrae 1 huella válida');
+        assertOk(batchRes.warnings.length >= 1, 'Lote reporta advertencia por archivo legado .mod');
+
+        // 6) Protección de built-ins al fusionar
         const merged = mergeImportedComponents([], [
           { ...customComp, id: 'mcu_esp32_devkit' },
         ]);

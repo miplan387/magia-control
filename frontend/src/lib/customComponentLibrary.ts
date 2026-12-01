@@ -48,7 +48,7 @@ export interface CustomComponentDraft {
 
 export interface ExternalLibraryImportResult {
   ok: boolean;
-  format: 'json' | 'kicad_sym' | 'kicad_mod' | 'unknown';
+  format: 'json' | 'kicad_sym' | 'kicad_mod' | 'legacy_kicad' | 'unknown';
   components: ElectronicComponentDef[];
   warnings: string[];
   error?: string;
@@ -365,6 +365,28 @@ export function importExternalComponentLibrary(
   }
 
   const lowerName = filename.toLowerCase();
+
+  // Detección explícita de formatos heredados de KiCad 4/5 (.lib, .dcm, .mod)
+  if (
+    lowerName.endsWith('.lib') ||
+    lowerName.endsWith('.dcm') ||
+    lowerName.endsWith('.mod') ||
+    trimmed.startsWith('EESchema-LIBRARY') ||
+    trimmed.startsWith('EESchema-DOCLIB') ||
+    trimmed.startsWith('PCBNEW-LibModule')
+  ) {
+    return {
+      ok: false,
+      format: 'legacy_kicad',
+      components: [],
+      warnings: [
+        'Formato heredado de KiCad 4/5 (.lib / .dcm / .mod) detectado: no está soportado directamente.',
+      ],
+      error:
+        'Formato legado de KiCad 4/5 (.lib, .dcm o .mod) no soportado directamente. Ábrelo en KiCad 6/7/8 y expórtalo como librería moderna .kicad_sym / .kicad_mod o en formato JSON de MagIA-Control.',
+    };
+  }
+
   if (lowerName.endsWith('.kicad_sym') || trimmed.startsWith('(kicad_symbol_lib')) {
     return parseKiCadSymLibrary(trimmed);
   }
@@ -424,6 +446,49 @@ export function importExternalComponentLibrary(
       error: 'Formato no reconocido. Sube un archivo .json (MagIA-Control), .kicad_sym o .kicad_mod.',
     };
   }
+}
+
+/**
+ * Importa múltiples archivos de librería en lote (selección múltiple o carpeta `.pretty` de KiCad).
+ */
+export function importMultipleExternalFiles(
+  files: Array<{ name: string; content: string }>,
+): ExternalLibraryImportResult {
+  const allComponents: ElectronicComponentDef[] = [];
+  const allWarnings: string[] = [];
+  let lastFormat: ExternalLibraryImportResult['format'] = 'unknown';
+
+  for (const f of files) {
+    const res = importExternalComponentLibrary(f.content, f.name);
+    if (res.ok) {
+      lastFormat = res.format;
+      allComponents.push(...res.components);
+      allWarnings.push(...res.warnings);
+    } else if (res.format === 'legacy_kicad') {
+      allWarnings.push(`${f.name}: ${res.error}`);
+    } else if (f.name.toLowerCase().endsWith('.json') || f.name.toLowerCase().endsWith('.kicad_sym') || f.name.toLowerCase().endsWith('.kicad_mod')) {
+      allWarnings.push(`${f.name}: ${res.error || 'Archivo omitido por formato inválido.'}`);
+    }
+  }
+
+  if (allComponents.length === 0) {
+    return {
+      ok: false,
+      format: allWarnings.some((w) => w.includes('KiCad 4/5')) ? 'legacy_kicad' : lastFormat,
+      components: [],
+      warnings: allWarnings,
+      error:
+        allWarnings[0] ||
+        'No se encontraron archivos válidos (.json, .kicad_sym o .kicad_mod) en la selección.',
+    };
+  }
+
+  return {
+    ok: true,
+    format: lastFormat,
+    components: allComponents,
+    warnings: allWarnings,
+  };
 }
 
 /**
