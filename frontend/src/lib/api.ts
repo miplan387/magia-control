@@ -2,11 +2,14 @@ export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 export type BoardType = 'ESP32' | 'Arduino' | 'STM32';
 
+export type UserRole = 'user' | 'admin' | 'institution' | 'guardian';
+
 export interface DbUser {
   id: string;
   email: string;
   name?: string | null;
-  role: 'user' | 'admin';
+  role: UserRole;
+  organizationId?: string | null;
   supabaseId?: string | null;
   createdAt?: string;
 }
@@ -503,6 +506,144 @@ export const projectsApi = {
     }),
 };
 
+export interface ProgressiveLevelSummary {
+  level: 'Principiante' | 'Intermedio' | 'Avanzado';
+  unlocked: boolean;
+  approvedLessons: number;
+  totalLessons: number;
+  percent: number;
+  requirementText: string | null;
+}
+
+export interface ProgressiveAccessResult {
+  isSupervisor: boolean;
+  currentLevel: 'Principiante' | 'Intermedio' | 'Avanzado';
+  maxUnlockedLevel: 'Principiante' | 'Intermedio' | 'Avanzado';
+  unlockedLevels: Array<'Principiante' | 'Intermedio' | 'Avanzado'>;
+  levels: ProgressiveLevelSummary[];
+  courseLocks: Record<string, { locked: boolean; level: string; reason: string | null }>;
+}
+
+export interface ReviewRecommendationItem {
+  courseId: string;
+  courseTitle: string;
+  courseLevel: string;
+  lessonId: string;
+  lessonTitle: string;
+  priority: 'high' | 'medium' | 'low';
+  score: number | null;
+  attempts: number;
+  reason: string;
+  actionUrl: string;
+  hasLab: boolean;
+}
+
+export interface StudentAnalyticsResponse {
+  student: {
+    userId: string;
+    name: string;
+    email: string;
+    schoolYear: string | null;
+    section: string | null;
+    institution: string | null;
+    classroom: { id: string; code: string; name: string; gradeLevel: string } | null;
+    organization: { id: string; name: string; planName: string } | null;
+  };
+  summary: {
+    totalXp: number;
+    streakDays: number;
+    averageScore: number;
+    approvedLessons: number;
+    totalAttempts: number;
+    passingPercent: number;
+    weakTopicsCount: number;
+  };
+  calendar: {
+    name: string;
+    gradingScale: string;
+    pacing: PacingEvaluation | null;
+    termGrades: TermGradeSummary[];
+    finalLegalGrade: LegalGradeResult;
+  } | null;
+  levelAccess: ProgressiveAccessResult;
+  courseBreakdown: Array<{
+    courseId: string;
+    title: string;
+    level: string;
+    locked: boolean;
+    lockReason: string | null;
+    approvedCount: number;
+    totalLessons: number;
+    percent: number;
+    averageScore: number;
+    totalAttempts: number;
+    xpEarned: number;
+    lessons: Array<{
+      lessonId: string;
+      order: number;
+      title: string;
+      status: 'approved' | 'needs_review' | 'pending';
+      score: number | null;
+      attempts: number;
+      xpEarned: number;
+      completedAt: string | null;
+    }>;
+  }>;
+  reviewRecommendations: ReviewRecommendationItem[];
+}
+
+export interface InstitutionAnalyticsResponse {
+  organization: {
+    id: string;
+    name: string;
+    planName: string;
+    maxSeats: number;
+    usedSeats: number;
+    availableSeats: number;
+    status: string;
+    expiresAt: string | null;
+  } | null;
+  summary: {
+    totalStudents: number;
+    averageScore: number;
+    totalApprovedLessons: number;
+    studentsNeedingReview: number;
+  };
+  filters: {
+    courses: Array<{ id: string; title: string; level: string }>;
+    classrooms: Array<{ id: string; name: string }>;
+    grades: string[];
+    sections: string[];
+  };
+  students: Array<{
+    userId: string;
+    name: string;
+    email: string;
+    schoolYear: string;
+    section: string;
+    classroomId: string | null;
+    classroomName: string;
+    totalXp: number;
+    streakDays: number;
+    approvedLessons: number;
+    totalAttempts: number;
+    averageScore: number;
+    weakTopicsCount: number;
+  }>;
+}
+
+export interface GuardianAnalyticsResponse {
+  guardianId: string;
+  totalLinkedStudents: number;
+  students: Array<
+    StudentAnalyticsResponse & {
+      linkId: string;
+      relationship: string;
+      verified: boolean;
+    }
+  >;
+}
+
 export const academyApi = {
   getCourses: () => apiRequest<CourseDefinition[]>('/academy/courses'),
   getCourse: (courseId: string) => apiRequest<CourseDefinition>(`/academy/courses/${courseId}`),
@@ -520,6 +661,7 @@ export const academyApi = {
       pacing?: PacingEvaluation | null;
       termGrades?: TermGradeSummary[];
       finalLegalGrade?: LegalGradeResult;
+      levelAccess?: ProgressiveAccessResult;
       stats?: {
         averageScore: number;
         approvedCount: number;
@@ -723,6 +865,51 @@ export const academyApi = {
     apiRequest<{ deleted: boolean; id: string }>(`/academy/admin/lessons/${lessonId}`, {
       method: 'DELETE',
     }),
+  getMyAnalytics: () => apiRequest<StudentAnalyticsResponse>('/academy/analytics/me'),
+  getStudentAnalytics: (studentId: string) =>
+    apiRequest<StudentAnalyticsResponse>(`/academy/analytics/student/${encodeURIComponent(studentId)}`),
+  getInstitutionAnalytics: (filters?: {
+    organizationId?: string;
+    courseId?: string;
+    classroomId?: string;
+    grade?: string;
+    section?: string;
+    studentId?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters?.organizationId) params.set('organizationId', filters.organizationId);
+    if (filters?.courseId) params.set('courseId', filters.courseId);
+    if (filters?.classroomId) params.set('classroomId', filters.classroomId);
+    if (filters?.grade) params.set('grade', filters.grade);
+    if (filters?.section) params.set('section', filters.section);
+    if (filters?.studentId) params.set('studentId', filters.studentId);
+    const qs = params.toString();
+    return apiRequest<InstitutionAnalyticsResponse>(
+      qs ? `/academy/analytics/institution?${qs}` : '/academy/analytics/institution',
+    );
+  },
+  getGuardianAnalytics: () => apiRequest<GuardianAnalyticsResponse>('/academy/analytics/guardian'),
+  linkGuardianStudent: (payload: {
+    guardianId?: string;
+    studentId?: string;
+    studentEmail?: string;
+    nationalId?: string;
+    relationship?: string;
+  }) =>
+    apiRequest<{ id: string; guardianId: string; studentId: string; relationship: string; verified: boolean }>(
+      '/academy/guardian-links',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  unlinkGuardianStudent: (studentId: string, guardianId?: string) =>
+    apiRequest<{ deleted: boolean; guardianId: string; studentId: string }>(
+      guardianId
+        ? `/academy/guardian-links/${encodeURIComponent(studentId)}?guardianId=${encodeURIComponent(guardianId)}`
+        : `/academy/guardian-links/${encodeURIComponent(studentId)}`,
+      { method: 'DELETE' },
+    ),
 };
 
 export interface SystemSettingItem {

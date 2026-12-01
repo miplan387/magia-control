@@ -51,6 +51,7 @@ export class UsersService {
         email: true,
         name: true,
         role: true,
+        organizationId: true,
         createdAt: true,
         updatedAt: true,
         _count: {
@@ -75,15 +76,27 @@ export class UsersService {
     return safeUser;
   }
 
-  async updateUserRole(userId: string, role: Role) {
+  async updateUserRole(userId: string, role: Role, organizationId?: string | null) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       throw new NotFoundException('Usuario no encontrado');
     }
 
-    return this.prisma.user.update({
+    if (organizationId) {
+      const org = await this.prisma.organization.findUnique({ where: { id: organizationId } });
+      if (!org) {
+        throw new NotFoundException('Organización/Colegio no encontrado');
+      }
+    }
+
+    const updated = await this.prisma.user.update({
       where: { id: userId },
-      data: { role },
+      data: {
+        role,
+        ...(organizationId !== undefined ? { organizationId: organizationId || null } : {}),
+      },
     });
+    const { passwordHash: _removed, ...safeUser } = updated;
+    return safeUser;
   }
 }

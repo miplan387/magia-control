@@ -3,16 +3,19 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { Box, CircularProgress, Typography, Paper, Button } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import { useAuth } from '../context/AuthContext';
+import type { UserRole } from '../lib/api';
 import { Logo } from './Logo';
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
   requireAdmin?: boolean;
+  allowedRoles?: UserRole[];
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requireAdmin = false,
+  allowedRoles,
 }) => {
   const { isAuthenticated, user, loading } = useAuth();
   const navigate = useNavigate();
@@ -43,7 +46,11 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/login" replace />;
   }
 
-  if (requireAdmin && user?.role !== 'admin') {
+  const deniedByAdmin = requireAdmin && user?.role !== 'admin';
+  const deniedByAllowedRoles =
+    Boolean(allowedRoles && allowedRoles.length > 0 && (!user || !allowedRoles.includes(user.role)));
+
+  if (deniedByAdmin || deniedByAllowedRoles) {
     return (
       <Box
         sx={{

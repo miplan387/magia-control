@@ -1,11 +1,13 @@
-import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Box, CircularProgress, Typography } from '@mui/material';
 import { ThemeContextProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { IdeWorkspaceProvider } from './context/IdeWorkspaceContext';
+import { MagiaAssistantProvider, useMagiaAssistant } from './contexts/MagiaAssistantContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { Logo } from './components/Logo';
+import { MagiaTutorWidget } from './components/academy/MagiaTutorWidget';
 
 // Code splitting / Lazy loading para optimización de carga (Fase 11)
 const LandingPage = lazy(() =>
@@ -49,9 +51,6 @@ const SimulatorPage = lazy(() =>
 const HardwareConnectPage = lazy(() =>
   import('./pages/HardwareConnectPage').then((m) => ({ default: m.HardwareConnectPage })),
 );
-const ChatIaPage = lazy(() =>
-  import('./pages/ChatIaPage').then((m) => ({ default: m.ChatIaPage })),
-);
 const ProfilePage = lazy(() =>
   import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })),
 );
@@ -88,6 +87,57 @@ const SchematicsRedirect: React.FC = () => {
   return <Navigate to={`/simulator?${next.toString()}`} replace />;
 };
 
+const ChatIaRedirect: React.FC = () => {
+  const [params] = useSearchParams();
+  const { openExpanded, sendExternalPrompt } = useMagiaAssistant();
+
+  useEffect(() => {
+    openExpanded();
+    const promptParam = params.get('prompt');
+    if (promptParam && promptParam.trim()) {
+      sendExternalPrompt(promptParam);
+    }
+  }, [openExpanded, params, sendExternalPrompt]);
+
+  return <Navigate to="/dashboard" replace />;
+};
+
+const HIDDEN_MAGIA_ROUTES = new Set(['/login', '/register', '/forgot-password']);
+
+const GlobalMagiaTutorHost: React.FC = () => {
+  const { isAuthenticated } = useAuth();
+  const location = useLocation();
+  const {
+    isOpen,
+    isExpanded,
+    lessonKey,
+    lessonContext,
+    hasExplicitLessonContext,
+    externalPrompt,
+    setOpen,
+    toggleExpanded,
+  } = useMagiaAssistant();
+
+  if (HIDDEN_MAGIA_ROUTES.has(location.pathname)) {
+    return null;
+  }
+  if (!isAuthenticated && !hasExplicitLessonContext) {
+    return null;
+  }
+
+  return (
+    <MagiaTutorWidget
+      lessonKey={lessonKey}
+      context={lessonContext}
+      externalPrompt={externalPrompt}
+      controlledOpen={isOpen}
+      controlledExpanded={isExpanded}
+      onOpenChange={setOpen}
+      onToggleExpanded={toggleExpanded}
+    />
+  );
+};
+
 const PublicOnlyRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
   if (!loading && isAuthenticated) {
@@ -102,6 +152,7 @@ export const App: React.FC = () => {
       <AuthProvider>
         <IdeWorkspaceProvider>
           <BrowserRouter>
+            <MagiaAssistantProvider>
             <Suspense fallback={<PageLoader />}>
             <Routes>
               {/* Portal Público Dual (Cursos Didácticos / Desarrollo de Proyectos) */}
@@ -192,7 +243,7 @@ export const App: React.FC = () => {
                 path="/chat-ia"
                 element={
                   <ProtectedRoute>
-                    <ChatIaPage />
+                    <ChatIaRedirect />
                   </ProtectedRoute>
                 }
               />
@@ -216,6 +267,8 @@ export const App: React.FC = () => {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
             </Suspense>
+            <GlobalMagiaTutorHost />
+            </MagiaAssistantProvider>
           </BrowserRouter>
         </IdeWorkspaceProvider>
       </AuthProvider>

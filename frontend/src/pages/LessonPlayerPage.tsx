@@ -51,12 +51,15 @@ import LightbulbRoundedIcon from '@mui/icons-material/LightbulbRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AdminLessonManagerModal } from '../components/academy/AdminLessonManagerModal';
+import { AiFirmwarePracticeCard } from '../components/academy/AiFirmwarePracticeCard';
+import { useMagiaAssistant } from '../contexts/MagiaAssistantContext';
 import { academyApi, projectsApi } from '../lib/api';
 import type {
   CourseDefinition,
   CourseLesson,
   CourseProgressItem,
   DiagnosticProfile,
+  ProgressiveAccessResult,
   StudentBadge,
   StudentProfileItem,
 } from '../lib/api';
@@ -160,6 +163,7 @@ export const LessonPlayerPage: React.FC = () => {
     }
   });
   const [passingPercent, setPassingPercent] = useState<number>(70);
+  const [levelAccess, setLevelAccess] = useState<ProgressiveAccessResult | null>(null);
   const [tierOverride, setTierOverride] = useState<PedagogyTier | null>(null);
   const [openingIde, setOpeningIde] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -182,6 +186,7 @@ export const LessonPlayerPage: React.FC = () => {
   const [snackbar, setSnackbar] = useState('');
   const [adminEditOpen, setAdminEditOpen] = useState(false);
   const [masteredBlocks, setMasteredBlocks] = useState<number[]>([]);
+  const { setLessonContext, sendExternalPrompt } = useMagiaAssistant();
   const isAdmin = user?.role === 'admin';
 
   const reloadCurrentCourse = async (targetLessonId = lessonId) => {
@@ -219,6 +224,7 @@ export const LessonPlayerPage: React.FC = () => {
         if (state?.progress) setProgressItems(state.progress);
         if (state?.profile) setDiagnosticProfile(state.profile);
         if (state?.passingPercent) setPassingPercent(state.passingPercent);
+        if (state?.levelAccess) setLevelAccess(state.levelAccess);
         if (state?.maxLives) setHearts(state.maxLives);
         if (isAuthenticated) {
           setStudentProfile(state?.studentProfile || null);
@@ -260,6 +266,35 @@ export const LessonPlayerPage: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTab, adminEditOpen, checked, lesson, qIndex]);
 
+  // Inyectar contexto de la lección activa en el asistente global MagIA y limpiarlo al desmontar
+  useEffect(() => {
+    if (!course || !lesson) {
+      setLessonContext(null);
+      return;
+    }
+    const activeLabType = resolveLabType(lesson);
+    const hasHardware = Boolean(
+      lesson.requiresIde ||
+        lesson.labTool?.blockMission ||
+        lesson.wokwiUrl ||
+        lesson.simulideUrl,
+    );
+    setLessonContext({
+      lessonKey: `${course.id}:${lesson.id}`,
+      context: {
+        courseTitle: course.title,
+        courseLevel: course.level,
+        lessonTitle: lesson.title,
+        lessonSummary: lesson.summary,
+        labType: activeLabType,
+        hardwareHint: hasHardware ? 'ESP32 / Arduino (3.3 V / 5 V)' : undefined,
+      },
+    });
+    return () => {
+      setLessonContext(null);
+    };
+  }, [course, lesson, setLessonContext]);
+
   if (loading || !course || !lesson) {
     return (
       <Box
@@ -295,7 +330,10 @@ export const LessonPlayerPage: React.FC = () => {
 
   const currentLessonIndex = course.lessons.findIndex((l) => l.id === lesson.id);
   const prevLesson = currentLessonIndex > 0 ? course.lessons[currentLessonIndex - 1] : null;
-  const isCurrentLessonLocked = Boolean(!isAdmin && prevLesson && !isLessonApproved(prevLesson.id));
+  const courseLevelLock = !isAdmin ? levelAccess?.courseLocks?.[course.id] : undefined;
+  const isCurrentLessonLocked = Boolean(
+    courseLevelLock?.locked || (!isAdmin && prevLesson && !isLessonApproved(prevLesson.id)),
+  );
   const nextLesson =
     currentLessonIndex >= 0 && currentLessonIndex + 1 < course.lessons.length
       ? course.lessons[currentLessonIndex + 1]
@@ -921,14 +959,22 @@ export const LessonPlayerPage: React.FC = () => {
                 >
                   <LockRoundedIcon sx={{ fontSize: 64, color: 'secondary.main' }} />
                   <Typography variant="h5" fontWeight={900}>
-                    Lección Bloqueada — Progresión Secuencial
+                    {courseLevelLock?.locked
+                      ? `Nivel ${course.level} Bloqueado — Acceso Progresivo`
+                      : 'Lección Bloqueada — Progresión Secuencial'}
                   </Typography>
                   <Typography variant="body1" color="text.secondary" sx={{ maxWidth: 520 }}>
-                    Supera primero la <strong>Lección {currentLessonIndex}: {prevLesson?.title}</strong> con al menos{' '}
-                    <strong>{passingPercent}%</strong> para desbloquear esta etapa.
+                    {courseLevelLock?.locked ? (
+                      courseLevelLock.reason
+                    ) : (
+                      <>
+                        Supera primero la <strong>Lección {currentLessonIndex}: {prevLesson?.title}</strong> con al menos{' '}
+                        <strong>{passingPercent}%</strong> para desbloquear esta etapa.
+                      </>
+                    )}
                   </Typography>
                   <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', justifyContent: 'center' }}>
-                    {prevLesson && (
+                    {!courseLevelLock?.locked && prevLesson && (
                       <Button
                         variant="contained"
                         color="primary"
@@ -1110,7 +1156,7 @@ export const LessonPlayerPage: React.FC = () => {
                         } catch {
                           // ignore
                         }
-                        navigate('/chat-ia');
+                        sendExternalPrompt(assembledPrompt);
                       }}
                     />
                   )}
@@ -1229,6 +1275,13 @@ export const LessonPlayerPage: React.FC = () => {
                       )}
                     </Paper>
                   )}
+
+                  <AiFirmwarePracticeCard
+                    lessonTitle={lesson.title}
+                    courseTitle={course.title}
+                    defaultExpanded={lessonRequiresIde}
+                    onSendChallengeToMagia={(prompt) => sendExternalPrompt(prompt)}
+                  />
 
                   <Box sx={{ display: 'flex', justifyContent: lessonRequiresIde ? 'space-between' : 'flex-end', flexWrap: 'wrap', gap: 1.5 }}>
                     {lessonRequiresIde && (

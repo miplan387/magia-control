@@ -235,7 +235,7 @@ export class AcademyController {
   @UseGuards(JwtAuthGuard)
   @Get('me')
   getMyState(@Req() req: any) {
-    return this.academyService.getUserAcademyState(req.user.id);
+    return this.academyService.getUserAcademyState(req.user.id, req.user.role);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -266,7 +266,7 @@ export class AcademyController {
   @UseGuards(JwtAuthGuard)
   @Post('lessons/complete')
   completeLesson(@Req() req: any, @Body() dto: CompleteLessonBodyDto) {
-    return this.academyService.completeLesson(req.user.id, dto);
+    return this.academyService.completeLesson(req.user.id, dto, req.user.role);
   }
 
   // Aulas Docentes y Panel de Rendimiento (Anti-IDOR)

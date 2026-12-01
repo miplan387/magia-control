@@ -12,6 +12,21 @@ import {
   formatVoltageMetric,
 } from '../oscilloscopeMetrics';
 import {
+  MAGIA_PROVIDERS,
+  buildMagiaSystemPrompt,
+  clearMagiaCredentialsAndHistory,
+  createDefaultMagiaConfig,
+  loadMagiaConfig,
+  loadMagiaHistory,
+  resolveEffectiveModel,
+  saveMagiaConfig,
+  saveMagiaHistory,
+} from '../ai/magiaClient';
+import {
+  SEVEN_ACADEMY_LEVELS,
+  resolveSevenLevelStatus,
+} from '../academyLevels';
+import {
   createDefaultTitleBlock,
   parseMagiaProjectFile,
   serializeMagiaProjectFile,
@@ -724,6 +739,67 @@ export function runAllPcbEditorTests(): { passed: number; total: number; details
         );
         assertEqual(pausedRead.status, 'idle', 'Simulación pausada -> estado idle');
         assertEqual(pausedRead.frequencyLabel, 'Detenido', 'Simulación pausada muestra Detenido');
+      },
+    },
+
+    // =========================================================================
+    // TEST 12: Academia Fase 1 — 7 Niveles ordenados y Cliente MagIA BYOK (localStorage)
+    // =========================================================================
+    {
+      name: 'Test 12 — Vitrina de 7 niveles (1 Principiante -> 7 Experto) y cliente MagIA BYOK 100% localStorage',
+      fn: () => {
+        // 1) Verificar orden estricto de los 7 niveles
+        assertEqual(SEVEN_ACADEMY_LEVELS.length, 7, 'Deben existir exactamente 7 niveles en la vitrina');
+        assertEqual(SEVEN_ACADEMY_LEVELS[0].number, 1, 'Primer nivel es Nivel 1');
+        assertEqual(SEVEN_ACADEMY_LEVELS[0].name, 'Principiante', 'Nivel 1 se llama Principiante');
+        assertEqual(SEVEN_ACADEMY_LEVELS[6].number, 7, 'Último nivel es Nivel 7');
+        assertEqual(SEVEN_ACADEMY_LEVELS[6].name, 'Experto', 'Nivel 7 se llama Experto');
+        for (let i = 0; i < 7; i++) {
+          assertEqual(SEVEN_ACADEMY_LEVELS[i].number, i + 1, `Nivel ${i + 1} en posición correcta`);
+        }
+
+        // Estado visual por progresión: Nivel 1 disponible/recomendado, Nivel 7 bloqueado sin progreso
+        const st1 = resolveSevenLevelStatus(SEVEN_ACADEMY_LEVELS[0], null, {
+          skillLevel: 'beginner',
+        });
+        assertEqual(st1, 'recommended', 'Nivel 1 marcado como recomendado para perfil beginner');
+        const st7 = resolveSevenLevelStatus(SEVEN_ACADEMY_LEVELS[6], null, null);
+        assertEqual(st7, 'locked', 'Nivel 7 bloqueado por defecto hasta desbloquear Avanzado');
+
+        // 2) Cliente MagIA BYOK en almacenamiento local simulado
+        const mem = new Map<string, string>();
+        const mockStorage = {
+          getItem: (k: string) => mem.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            mem.set(k, v);
+          },
+          removeItem: (k: string) => {
+            mem.delete(k);
+          },
+        };
+
+        assertOk('gemini' in MAGIA_PROVIDERS && 'groq' in MAGIA_PROVIDERS && 'openrouter' in MAGIA_PROVIDERS && 'ollama' in MAGIA_PROVIDERS, 'Los 4 proveedores gratuitos/BYOK están registrados');
+        const cfg = { ...createDefaultMagiaConfig(), provider: 'groq' as const, model: 'llama-3.3-70b-versatile', apiKey: 'gsk_test_123', customModel: 'custom-llama' };
+        saveMagiaConfig(cfg, mockStorage);
+        const loaded = loadMagiaConfig(mockStorage);
+        assertEqual(loaded.provider, 'groq', 'Proveedor guardado en localStorage');
+        assertEqual(loaded.apiKey, 'gsk_test_123', 'API Key guardada solo en localStorage');
+        assertEqual(resolveEffectiveModel(loaded), 'custom-llama', 'Modelo personalizado tiene prioridad');
+
+        saveMagiaHistory('eb:eb-1', [{ id: 'm1', role: 'user', content: 'Hola MagIA', timestamp: '2026-12-01' }], mockStorage);
+        assertEqual(loadMagiaHistory('eb:eb-1', mockStorage).length, 1, 'Historial guardado localmente');
+
+        const prompt = buildMagiaSystemPrompt({
+          courseTitle: 'Electrónica Básica',
+          courseLevel: 'Principiante',
+          lessonTitle: 'Ley de Ohm',
+          lessonSummary: 'Relación entre voltaje, corriente y resistencia.',
+        });
+        assertOk(prompt.includes('Ley de Ohm') && prompt.includes('Simulador'), 'System prompt contextualizado con lección y simulador');
+
+        clearMagiaCredentialsAndHistory('eb:eb-1', mockStorage);
+        assertEqual(loadMagiaConfig(mockStorage).apiKey, '', 'Borrar clave limpia API Key');
+        assertEqual(loadMagiaHistory('eb:eb-1', mockStorage).length, 0, 'Borrar historial limpia mensajes');
       },
     },
   ];

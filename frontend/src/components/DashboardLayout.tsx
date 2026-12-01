@@ -39,12 +39,12 @@ import WorkspacePremiumRoundedIcon from '@mui/icons-material/WorkspacePremiumRou
 import SwapHorizontalCircleRoundedIcon from '@mui/icons-material/SwapHorizontalCircleRounded';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Logo } from './Logo';
-import { MagiaFloatingChat } from './MagiaFloatingChat';
 import { PcbBackground } from './PcbBackground';
 import { LibraryBooksButton, LibraryBooksIcon } from './LibraryBooksButton';
 import { useAuth } from '../context/AuthContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { useOptionalIdeWorkspace } from '../context/IdeWorkspaceContext';
+import { useMagiaAssistant } from '../contexts/MagiaAssistantContext';
 
 const DRAWER_WIDTH = 264;
 
@@ -76,6 +76,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   const { user, logout } = useAuth();
   const { mode, toggleTheme } = useThemeContext();
   const ideWorkspace = useOptionalIdeWorkspace();
+  const { openExpanded, isOpen: isMagiaOpen } = useMagiaAssistant();
   const isDark = mode === 'dark';
 
   const navItems: NavItem[] = [
@@ -119,6 +120,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     .slice(0, 2);
 
   const handleNavigate = (path: string) => {
+    if (path === '/chat-ia') {
+      openExpanded();
+      if (isMobile) {
+        setMobileOpen(false);
+      }
+      return;
+    }
     const ideRoutes = new Set(['/blocks', '/code', '/schematics', '/simulator', '/hardware']);
     if (ideRoutes.has(path)) {
       const urlProjectId = new URLSearchParams(location.search).get('projectId');
@@ -159,7 +167,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
       {/* Navegación principal */}
       <List sx={{ px: 1.5, py: 2, flexGrow: 1, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
         {navItems.map((item) => {
-          const isSelected = location.pathname === item.path;
+          const isSelected =
+            item.path === '/chat-ia' ? isMagiaOpen : location.pathname === item.path;
           const isSecondary = item.accent === 'secondary';
           const activeColor = isSecondary
             ? theme.palette.secondary.main
@@ -436,9 +445,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           {children}
         </Box>
       </Box>
-
-      {/* Asistente Flotante MagIA en todo el dashboard */}
-      <MagiaFloatingChat />
     </Box>
   );
 };

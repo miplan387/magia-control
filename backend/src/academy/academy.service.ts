@@ -16,6 +16,10 @@ import {
   convertPercentToLegalGrade,
   evaluateStudentPacing,
 } from './academic-calendar.service';
+import {
+  StudentAnalyticsService,
+  computeProgressiveAccessFromData,
+} from './student-analytics.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
 import {
   extractYouTubeVideoId,
@@ -164,6 +168,7 @@ export class AcademyService implements OnModuleInit {
     private readonly prisma: PrismaService,
     @Optional() calendarService?: AcademicCalendarService,
     @Optional() settingsService?: SystemSettingsService,
+    @Optional() private readonly analyticsService?: StudentAnalyticsService,
   ) {
     this.calendar = calendarService || new AcademicCalendarService(prisma);
     this.settings = settingsService;
@@ -1090,8 +1095,9 @@ export class AcademyService implements OnModuleInit {
     return 'electronica-basica';
   }
 
-  async getUserAcademyState(userId: string) {
-    const primaryCourse = await this.getCourseById('electronica-basica');
+  async getUserAcademyState(userId: string, userRole: Role | string = Role.user) {
+    const courses = await this.getCatalog(false);
+    const primaryCourse = courses.find((c) => c.id === 'electronica-basica') || courses[0];
     const totalLessons = primaryCourse.lessons.length;
 
     const [profile, progress, studentProfile, activeCalendar, defaultPassing, maxLives] = await Promise.all([
@@ -1142,6 +1148,16 @@ export class AcademyService implements OnModuleInit {
       ? computeTermGrades(activeCalendar, lessonProgressByNumber)
       : null;
 
+    const isSupervisor = this.analyticsService
+      ? await this.analyticsService.isUserSupervisor(userId, userRole)
+      : userRole === Role.admin || userRole === Role.institution;
+    const levelAccess = computeProgressiveAccessFromData({
+      courses,
+      progress,
+      passingPercent: effectivePassing,
+      isSupervisor,
+    });
+
     return {
       profile,
       studentProfile,
@@ -1161,6 +1177,7 @@ export class AcademyService implements OnModuleInit {
           activeCalendar?.gradingScale || 'PERCENT_100',
           effectivePassing,
         ),
+      levelAccess,
       stats: {
         averageScore,
         approvedCount: approved.length,
@@ -1272,7 +1289,7 @@ export class AcademyService implements OnModuleInit {
     return { newBadges, allBadges: existingBadges };
   }
 
-  async completeLesson(userId: string, dto: CompleteLessonDto) {
+  async completeLesson(userId: string, dto: CompleteLessonDto, userRole: Role | string = Role.user) {
     const course = await this.getCourseById(dto.courseId);
     const lessonIndex = course.lessons.findIndex((l) => l.id === dto.lessonId);
     const lesson = lessonIndex >= 0 ? course.lessons[lessonIndex] : null;
@@ -1290,6 +1307,34 @@ export class AcademyService implements OnModuleInit {
     ]);
     const effectivePassing = activeCalendar?.passingPercent ?? defaultPassing;
     const effectiveLessonXp = baseLessonXp !== 60 ? baseLessonXp : lesson.xpReward || baseLessonXp;
+
+    // ACCESO PROGRESIVO POR NIVEL (Principiante -> Intermedio -> Avanzado):
+    // Impide a estudiantes completar cursos de niveles superiores antes de desbloquear el nivel previo
+    if (this.prisma.courseProgress?.findMany) {
+      const [allCourses, allUserProgress, isSupervisor] = await Promise.all([
+        this.getCatalog(false),
+        this.prisma.courseProgress.findMany({
+          where: { userId },
+          select: { courseId: true, lessonId: true, completed: true, score: true },
+        }),
+        this.analyticsService
+          ? this.analyticsService.isUserSupervisor(userId, userRole)
+          : Promise.resolve(userRole === Role.admin || userRole === Role.institution),
+      ]);
+      const levelAccess = computeProgressiveAccessFromData({
+        courses: allCourses,
+        progress: allUserProgress,
+        passingPercent: effectivePassing,
+        isSupervisor,
+      });
+      const courseLock = levelAccess.courseLocks[dto.courseId];
+      if (courseLock?.locked) {
+        throw new ForbiddenException(
+          courseLock.reason ||
+            `Nivel bloqueado: completa primero el nivel anterior antes de avanzar a ${courseLock.level}.`,
+        );
+      }
+    }
 
     // PROGRESIÓN SECUENCIAL ESTRICTA:
     // Impide completar la lección N si la lección N-1 no fue aprobada con >= effectivePassing

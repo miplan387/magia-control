@@ -30,8 +30,12 @@ class SyncUserBodyDto {
 }
 
 class UpdateRoleDto {
-  @IsEnum(Role, { message: 'El rol debe ser user o admin' })
+  @IsEnum(Role, { message: 'El rol debe ser user, admin, institution o guardian' })
   role: Role;
+
+  @IsOptional()
+  @IsString()
+  organizationId?: string | null;
 }
 
 @Controller('users')
@@ -67,6 +71,6 @@ export class UsersController {
   @Roles(Role.admin)
   @Patch('admin/:id/role')
   async updateRole(@Param('id') userId: string, @Body() dto: UpdateRoleDto) {
-    return this.usersService.updateUserRole(userId, dto.role);
+    return this.usersService.updateUserRole(userId, dto.role, dto.organizationId);
   }
 }

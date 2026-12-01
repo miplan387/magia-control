@@ -12,6 +12,8 @@ datasource db {
 enum Role {
   user
   admin
+  institution
+  guardian
 }
 
 enum BoardType {
@@ -45,6 +47,8 @@ model User {
   diagnosticProfile DiagnosticProfile?
   studentProfile    StudentProfile?
   courseProgress    CourseProgress[]
+  guardianLinks     GuardianStudentLink[] @relation("GuardianUserLinks")
+  studentLinks      GuardianStudentLink[] @relation("StudentUserLinks")
 
   @@index([organizationId])
   @@index([classroomCode])
@@ -303,6 +307,21 @@ model StudentProfile {
   @@index([nationalId])
   @@index([classroomId])
   @@index([schoolYear])
+}
+
+model GuardianStudentLink {
+  id           String   @id @default(uuid())
+  guardianId   String
+  guardian     User     @relation("GuardianUserLinks", fields: [guardianId], references: [id], onDelete: Cascade)
+  studentId    String
+  student      User     @relation("StudentUserLinks", fields: [studentId], references: [id], onDelete: Cascade)
+  relationship String   @default("Representante")
+  verified     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@unique([guardianId, studentId])
+  @@index([guardianId])
+  @@index([studentId])
 }
 
 model SystemSetting {

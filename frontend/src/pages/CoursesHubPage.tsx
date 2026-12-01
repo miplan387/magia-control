@@ -14,14 +14,10 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
-  FormControl,
   Grid,
   IconButton,
-  InputLabel,
   LinearProgress,
-  MenuItem,
   Paper,
-  Select,
   Slider,
   Snackbar,
   Tab,
@@ -54,6 +50,7 @@ import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Logo } from '../components/Logo';
 import { PcbBackground } from '../components/PcbBackground';
@@ -63,6 +60,12 @@ import { StudentAchievementsPanel } from '../components/StudentAchievementsPanel
 import { TeacherGradebookPanel } from '../components/TeacherGradebookPanel';
 import { AcademicCalendarPanel } from '../components/AcademicCalendarPanel';
 import { AdminLessonManagerModal } from '../components/academy/AdminLessonManagerModal';
+import { StudentAnalyticsPanel } from '../components/academy/StudentAnalyticsPanel';
+import { AcademyHeroOnboarding } from '../components/academy/AcademyHeroOnboarding';
+import type { LevelFilterValue } from '../components/academy/AcademyHeroOnboarding';
+import { LevelLadderShowcase } from '../components/academy/LevelLadderShowcase';
+import { LevelDiagnosticModal } from '../components/academy/LevelDiagnosticModal';
+import type { DiagnosticSurveySubmission } from '../components/academy/LevelDiagnosticModal';
 import { useAuth } from '../context/AuthContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { academyApi } from '../lib/api';
@@ -76,6 +79,7 @@ import type {
   LeaderboardEntry,
   LegalGradeResult,
   PacingEvaluation,
+  ProgressiveAccessResult,
   StudentBadge,
   StudentProfileItem,
   TeacherClassroomReport,
@@ -109,13 +113,16 @@ export const CoursesHubPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTabParam = searchParams.get('tab');
-  const [tab, setTab] = useState<'students' | 'teachers' | 'fabrication'>(
+  const [tab, setTab] = useState<'students' | 'teachers' | 'fabrication' | 'analytics'>(
     initialTabParam === 'teachers'
       ? 'teachers'
       : initialTabParam === 'fabrication'
         ? 'fabrication'
-        : 'students',
+        : initialTabParam === 'analytics' || user?.role === 'institution' || user?.role === 'guardian'
+          ? 'analytics'
+          : 'students',
   );
+  const [levelAccess, setLevelAccess] = useState<ProgressiveAccessResult | null>(null);
 
   const [courses, setCourses] = useState<CourseDefinition[]>([]);
   const [profile, setProfile] = useState<DiagnosticProfile | null>(() => {
@@ -129,13 +136,11 @@ export const CoursesHubPage: React.FC = () => {
   const [progress, setProgress] = useState<CourseProgressItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Encuesta diagnóstica
+  // Encuesta diagnóstica gráfica y filtro visual de 7 niveles
   const [diagOpen, setDiagOpen] = useState(false);
-  const [diagRole, setDiagRole] = useState('student');
-  const [diagAge, setDiagAge] = useState('13-17');
-  const [diagLevel, setDiagLevel] = useState('beginner');
-  const [diagInterests, setDiagInterests] = useState<string[]>(['electronica']);
   const [savingDiag, setSavingDiag] = useState(false);
+  const [selectedLevel, setSelectedLevel] = useState<LevelFilterValue>('ALL');
+  const [activeLadderId, setActiveLadderId] = useState<string | null>(null);
 
   // Generador paramétrico de carcasa 3D (.STL) + Visor Three.js
   const [boxLength, setBoxLength] = useState(90);
@@ -220,6 +225,7 @@ export const CoursesHubPage: React.FC = () => {
           setStudentCalendar(state.calendar || null);
           setStudentPacing(state.pacing || null);
           setStudentLegalGrade(state.finalLegalGrade || null);
+          if (state.levelAccess) setLevelAccess(state.levelAccess);
           if (state.passingPercent) setPassingPercent(state.passingPercent);
           setTeacherReports(reports);
         }
@@ -265,52 +271,43 @@ export const CoursesHubPage: React.FC = () => {
     navigate(targetUrl);
   };
 
-  const toggleInterest = (key: string) => {
-    setDiagInterests((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
-    );
-  };
-
-  const handleSaveDiagnostic = async () => {
+  const handleSaveDiagnostic = async (sub: DiagnosticSurveySubmission) => {
     setSavingDiag(true);
     try {
       if (isAuthenticated) {
         const res = await academyApi.saveDiagnostic({
-          audienceRole: diagRole,
-          ageGroup: diagAge,
-          skillLevel: diagLevel,
-          interests: diagInterests,
+          audienceRole: sub.audienceRole,
+          ageGroup: sub.ageGroup,
+          skillLevel: sub.skillLevel,
+          interests: sub.interests,
         });
         setProfile(res.profile);
-        if (diagRole === 'teacher') setTab('teachers');
-        else if (diagInterests.includes('fabricacion-3d')) setTab('fabrication');
-        else setTab('students');
+        if (sub.audienceRole === 'teacher') setTab('teachers');
+        else if (sub.interests.includes('fabricacion-3d')) setTab('fabrication');
+        else {
+          setTab('students');
+          setSelectedLevel(sub.recommendedLevel);
+        }
         setSnackbar(`¡Ruta personalizada asignada: ${res.recommendedCourse.title}! (+25 XP)`);
       } else {
-        const recommendedTrack =
-          diagRole === 'teacher'
-            ? 'academia-docentes'
-            : diagInterests.includes('fabricacion-3d')
-              ? 'fabricacion-3d-materiales'
-              : diagLevel === 'advanced'
-                ? 'iot-automatizacion-electromedicina'
-                : diagLevel === 'intermediate'
-                  ? 'robotica-microcontroladores'
-                  : 'electronica-basica';
         const guestProfile: DiagnosticProfile = {
-          audienceRole: diagRole,
-          ageGroup: diagAge,
-          skillLevel: diagLevel,
-          interests: diagInterests,
-          recommendedTrack,
+          audienceRole: sub.audienceRole,
+          ageGroup: sub.ageGroup,
+          skillLevel: sub.skillLevel,
+          interests: sub.interests,
+          recommendedTrack: sub.recommendedCourseId,
           xp: 25,
           streakDays: 1,
           hearts: 5,
         };
         localStorage.setItem('magia_diagnostic_guest', JSON.stringify(guestProfile));
         setProfile(guestProfile);
-        if (diagRole === 'teacher') setTab('teachers');
-        setSnackbar('¡Diagnóstico listo! Regístrate para guardar tu XP y avance en la nube.');
+        if (sub.audienceRole === 'teacher') setTab('teachers');
+        else {
+          setTab('students');
+          setSelectedLevel(sub.recommendedLevel);
+        }
+        setSnackbar(`¡Nivel recomendado: ${sub.recommendedLevel}! Regístrate para guardar tu XP en la nube.`);
       }
       setDiagOpen(false);
     } catch (err: unknown) {
@@ -535,6 +532,14 @@ export const CoursesHubPage: React.FC = () => {
             </Alert>
           )}
 
+          {/* Bloqueo de acceso progresivo por nivel (Principiante -> Intermedio -> Avanzado) */}
+          {!isAdmin && levelAccess?.courseLocks?.[course.id]?.locked && (
+            <Alert severity="warning" icon={<LockRoundedIcon />} sx={{ mb: 2, borderRadius: 2.5 }}>
+              <strong>Nivel {course.level} bloqueado temporalmente:</strong>{' '}
+              {levelAccess.courseLocks[course.id].reason}
+            </Alert>
+          )}
+
           {/* Camino de nodos secuencial estilo Duolingo con candados y cortes por Lapso */}
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
             {course.lessons.map((lesson, idx) => {
@@ -542,7 +547,10 @@ export const CoursesHubPage: React.FC = () => {
               const prog = progressByKey.get(`${course.id}:${lesson.id}`);
               const isDone = isLessonApproved(course.id, lesson.id);
               const prevLesson = idx > 0 ? course.lessons[idx - 1] : null;
-              const isLocked = Boolean(prevLesson && !isLessonApproved(course.id, prevLesson.id));
+              const isCourseLevelLocked = Boolean(!isAdmin && levelAccess?.courseLocks?.[course.id]?.locked);
+              const isLocked = Boolean(
+                isCourseLevelLocked || (prevLesson && !isLessonApproved(course.id, prevLesson.id)),
+              );
               const isCurrent = !isLocked && !isDone && idx === firstPendingIdx;
 
               const calForCourse = course.id === 'electronica-basica' ? studentCalendar : null;
@@ -807,72 +815,66 @@ export const CoursesHubPage: React.FC = () => {
       </AppBar>
 
       <Container maxWidth="lg" sx={{ py: 4, position: 'relative', zIndex: 1 }}>
-        {/* Banner Encuesta Diagnóstica Adaptativa */}
-        <Paper
-          sx={{
-            p: { xs: 2.5, md: 3.5 },
-            mb: 3.5,
-            borderRadius: 4,
-            border: '1px solid rgba(255, 0, 229, 0.35)',
-            background: isDark
-              ? 'linear-gradient(135deg, rgba(45, 14, 72, 0.72) 0%, rgba(5, 42, 41, 0.86) 100%)'
-              : 'linear-gradient(135deg, #FFFFFF 0%, #FDF4FF 65%, #CCFBF1 100%)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 2,
-          }}
-        >
-          <Box sx={{ maxWidth: 680 }}>
-            <Typography variant="h4" fontWeight={900} gutterBottom>
-              Academia MagIA-Control
-            </Typography>
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1 }}>
-              <Chip
-                size="small"
-                label={`Nivel Activo: ${tierMeta.label}`}
-                sx={{ fontWeight: 800, borderColor: tierMeta.color, color: tierMeta.color }}
-                variant="outlined"
+        {/* Hero Above-the-Fold + Selector Visual y Animado de Niveles */}
+        {(() => {
+          const firstUnlockedCourse =
+            studentCourses.find(
+              (c) =>
+                !levelAccess?.courseLocks?.[c.id]?.locked &&
+                c.lessons.some((l) => !isLessonApproved(c.id, l.id)),
+            ) || studentCourses[0];
+          const firstNextLesson = firstUnlockedCourse?.lessons.find(
+            (l) => !isLessonApproved(firstUnlockedCourse.id, l.id),
+          );
+          return (
+            <>
+              <AcademyHeroOnboarding
+                isDark={isDark}
+                profile={profile}
+                onOpenDiagnostic={() => setDiagOpen(true)}
+                onQuickStart={
+                  firstUnlockedCourse && firstNextLesson
+                    ? () => handleOpenLesson(firstUnlockedCourse.id, firstNextLesson.id)
+                    : undefined
+                }
+                quickStartLabel={
+                  firstNextLesson
+                    ? `Empezar: ${firstNextLesson.title.slice(0, 26)}${firstNextLesson.title.length > 26 ? '…' : ''}`
+                    : 'Empezar ahora'
+                }
+                onOpenMaterials={() => navigate('/materiales')}
               />
-              <Chip
-                size="small"
-                label="Método: Aprendiendo → Probando → Haciendo"
-                color="primary"
-                variant="outlined"
-                sx={{ fontWeight: 800 }}
+              <LevelLadderShowcase
+                isDark={isDark}
+                levelAccess={levelAccess}
+                profile={profile}
+                selectedLevel={selectedLevel}
+                activeLadderId={activeLadderId}
+                onSelectLadderLevel={(lvl) => {
+                  const toggleOff = activeLadderId === lvl.id;
+                  setActiveLadderId(toggleOff ? null : lvl.id);
+                  setSelectedLevel(toggleOff ? 'ALL' : lvl.mappedTier);
+                  if (tab !== 'students') {
+                    setTab('students');
+                    setSearchParams({ tab: 'students' });
+                  }
+                  const target = document.getElementById('courses-grid-anchor');
+                  if (target) {
+                    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }
+                }}
+                onResetFilter={() => {
+                  setActiveLadderId(null);
+                  setSelectedLevel('ALL');
+                }}
               />
-            </Box>
-            <Typography variant="body1" color="text.secondary">
-              {profile
-                ? `Perfil activo: ${profile.audienceRole === 'teacher' ? 'Docente' : 'Estudiante / Maker'} (${profile.ageGroup} años · nivel ${profile.skillLevel}). ¡Sigue sumando XP!`
-                : 'Haz nuestra encuesta rápida de 30 segundos y te indicaremos el nivel ideal según tu edad y conocimientos.'}
-            </Typography>
-          </Box>
-          <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
-            <Button
-              variant="contained"
-              color="secondary"
-              size="large"
-              startIcon={<AutoAwesomeRoundedIcon />}
-              onClick={() => setDiagOpen(true)}
-            >
-              {profile ? 'Actualizar Encuesta de Nivel' : 'Hacer Encuesta de Nivel'}
-            </Button>
-            <Button
-              variant="outlined"
-              color="primary"
-              startIcon={<LocationOnRoundedIcon />}
-              onClick={() => navigate('/materiales')}
-            >
-              Buscador Local & 3D
-            </Button>
-          </Box>
-        </Paper>
+            </>
+          );
+        })()}
 
         {!isAuthenticated && (
-          <Alert severity="info" sx={{ mb: 3, borderRadius: 2.5 }}>
-            Estás explorando en modo visitante. Puedes hacer la encuesta y probar lecciones gratis;{' '}
+          <Alert severity="info" sx={{ mb: 2.5, borderRadius: 2.5 }}>
+            Estás explorando en modo visitante. Puedes ubicar tu nivel y probar lecciones gratis;{' '}
             <strong>regístrate</strong> para guardar tus XP, rachas y certificados en la nube.
           </Alert>
         )}
@@ -895,6 +897,18 @@ export const CoursesHubPage: React.FC = () => {
               label="Rutas Estudiantes (Todas las Edades)"
             />
             <Tab
+              value="analytics"
+              icon={<AssessmentRoundedIcon />}
+              iconPosition="start"
+              label={
+                user?.role === 'institution'
+                  ? 'Panel Colegio / Institución'
+                  : user?.role === 'guardian'
+                    ? 'Panel Representante'
+                    : 'Estadísticas y Repaso'
+              }
+            />
+            <Tab
               value="teachers"
               icon={<SchoolRoundedIcon />}
               iconPosition="start"
@@ -915,10 +929,13 @@ export const CoursesHubPage: React.FC = () => {
           </Box>
         ) : (
           <>
-            {/* PESTAÑA ESTUDIANTES */}
-            {tab === 'students' && (
+            {/* PESTAÑA ESTADÍSTICAS, MI RENDIMIENTO, CUADRO DE HONOR Y REPASO */}
+            {tab === 'analytics' && (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {/* Panel de Rendimiento, Premios Virtuales y Ranking / Cuadro de Honor */}
+                <StudentAnalyticsPanel
+                  userRole={user?.role || 'user'}
+                  isAuthenticated={isAuthenticated}
+                />
                 <StudentAchievementsPanel
                   isAuthenticated={isAuthenticated}
                   studentProfile={studentProfile}
@@ -940,7 +957,12 @@ export const CoursesHubPage: React.FC = () => {
                   }}
                   currentUserId={user?.id}
                 />
+              </Box>
+            )}
 
+            {/* PESTAÑA ESTUDIANTES (ENFOCADA EN CURSOS Y NIVELES SIN SATURACIÓN) */}
+            {tab === 'students' && (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 {/* Acceso rápido estilo Duolingo: Continuar tu ruta */}
                 {(() => {
                   const activeCourse =
@@ -998,8 +1020,11 @@ export const CoursesHubPage: React.FC = () => {
                   );
                 })()}
 
-                <Grid container spacing={3}>
-                  {studentCourses.map((course) => (
+                <Grid id="courses-grid-anchor" container spacing={3}>
+                  {(selectedLevel === 'ALL'
+                    ? studentCourses
+                    : studentCourses.filter((c) => c.level === selectedLevel)
+                  ).map((course) => (
                     <Grid item xs={12} md={course.id === 'electronica-basica' ? 12 : 6} key={course.id}>
                       {renderCourseCard(course)}
                     </Grid>
@@ -1418,79 +1443,19 @@ export const CoursesHubPage: React.FC = () => {
         )}
       </Container>
 
-      {/* Modal Encuesta Diagnóstica Adaptativa */}
-      <Dialog open={diagOpen} onClose={() => setDiagOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle fontWeight={800}>
-          ✨ Encuesta de Nivel MagIA-Control
-        </DialogTitle>
-        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, pt: 1 }}>
-          <Typography variant="body2" color="text.secondary">
-            Cuéntanos un poco sobre ti para recomendarte la ruta de cursos y herramientas ideal.
-          </Typography>
-
-          <FormControl fullWidth size="small">
-            <InputLabel>¿Cuál es tu rol?</InputLabel>
-            <Select value={diagRole} label="¿Cuál es tu rol?" onChange={(e) => setDiagRole(e.target.value)}>
-              <MenuItem value="student">Estudiante (primaria, secundaria o universidad)</MenuItem>
-              <MenuItem value="teacher">Docente / Coordinador de Colegio</MenuItem>
-              <MenuItem value="parent_maker">Padre de familia / Maker autodidacta</MenuItem>
-            </Select>
-          </FormControl>
-
-          <FormControl fullWidth size="small">
-            <InputLabel>Rango de edad</InputLabel>
-            <Select value={diagAge} label="Rango de edad" onChange={(e) => setDiagAge(e.target.value)}>
-              <MenuItem value="8-12">8 a 12 años (Nivel Explorador)</MenuItem>
-              <MenuItem value="13-17">13 a 17 años (Secundaria / Bachillerato)</MenuItem>
-              <MenuItem value="18+">18+ años (Técnico, Universidad o Profesional)</MenuItem>
-            </Select>
-          </FormControl>
-
-          <FormControl fullWidth size="small">
-            <InputLabel>Experiencia actual en electrónica y programación</InputLabel>
-            <Select
-              value={diagLevel}
-              label="Experiencia actual en electrónica y programación"
-              onChange={(e) => setDiagLevel(e.target.value)}
-            >
-              <MenuItem value="beginner">Desde cero (quiero aprender bases y mediciones)</MenuItem>
-              <MenuItem value="intermediate">Intermedio (conozco Arduino/bloques básicos)</MenuItem>
-              <MenuItem value="advanced">Avanzado (ESP32, IoT, PCB, automatización, electromedicina)</MenuItem>
-            </Select>
-          </FormControl>
-
-          <Box>
-            <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>
-              Áreas que más te interesan:
-            </Typography>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-              {[
-                { key: 'electronica', label: 'Electrónica & Laboratorio' },
-                { key: 'robotica', label: 'Robótica' },
-                { key: 'microcontroladores', label: 'ESP32 / Arduino / STM32' },
-                { key: 'fabricacion-3d', label: 'Diseño y Carcasas 3D' },
-                { key: 'iot', label: 'IoT y Apps Smartphone' },
-                { key: 'electromedicina', label: 'Electromedicina' },
-              ].map((opt) => (
-                <Chip
-                  key={opt.key}
-                  label={opt.label}
-                  clickable
-                  color={diagInterests.includes(opt.key) ? 'secondary' : 'default'}
-                  variant={diagInterests.includes(opt.key) ? 'filled' : 'outlined'}
-                  onClick={() => toggleInterest(opt.key)}
-                />
-              ))}
-            </Box>
-          </Box>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2.5 }}>
-          <Button onClick={() => setDiagOpen(false)}>Cancelar</Button>
-          <Button variant="contained" color="secondary" disabled={savingDiag} onClick={handleSaveDiagnostic}>
-            {savingDiag ? 'Calculando ruta...' : 'Ver mi Ruta Recomendada'}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {/* Modal Encuesta Gráfica de Nivel con Salida Visible */}
+      <LevelDiagnosticModal
+        open={diagOpen}
+        courses={courses}
+        saving={savingDiag}
+        onClose={() => setDiagOpen(false)}
+        onStartRecommended={handleSaveDiagnostic}
+        onExploreAllLevels={() => {
+          setSelectedLevel('ALL');
+          setTab('students');
+          setSearchParams({ tab: 'students' });
+        }}
+      />
 
       {/* Modal Generador de Rúbrica PDF (100% Cliente) */}
       <Dialog open={rubricOpen} onClose={() => setRubricOpen(false)} maxWidth="sm" fullWidth>

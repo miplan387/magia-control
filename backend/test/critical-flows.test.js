@@ -14,6 +14,10 @@ const {
   distributeLessonsAcrossTerms,
   evaluateStudentPacing,
 } = require('../dist/academy/academic-calendar.service');
+const {
+  StudentAnalyticsService,
+  computeProgressiveAccessFromData,
+} = require('../dist/academy/student-analytics.service');
 const { AiService } = require('../dist/ai/ai.service');
 const { SystemSettingsService } = require('../dist/settings/system-settings.service');
 const { SystemSettingsController } = require('../dist/settings/system-settings.controller');
@@ -1435,4 +1439,158 @@ test('Biblioteca Virtual: títulos "Robótica" e "Iluminación", tema Micros SGS
   ]);
   const updatedItem = updated.items.find((i) => i.key === 'library.datasheetSearchUrlTemplate');
   assert.equal(updatedItem.value, 'https://octopart.com/search?q={QUERY}');
+});
+
+test('StudentAnalyticsService + Roles institution/guardian + Anti-IDOR + Recomendaciones de Repaso + Acceso Progresivo por Nivel', async () => {
+  const usersById = new Map([
+    ['stu-1', { id: 'stu-1', name: 'Sofía Pérez', email: 'sofia@colegio.edu', role: 'user', organizationId: 'org-1', organization: { id: 'org-1', name: 'Colegio STEM', planName: 'Plan Aula' } }],
+    ['stu-other', { id: 'stu-other', name: 'Luis Externo', email: 'luis@otro.edu', role: 'user', organizationId: 'org-2', organization: { id: 'org-2', name: 'Otro Colegio', planName: 'Plan Aula' } }],
+    ['inst-1', { id: 'inst-1', name: 'Dir. Colegio STEM', email: 'dir@colegio.edu', role: 'institution', organizationId: 'org-1' }],
+    ['guard-1', { id: 'guard-1', name: 'Carlos Pérez', email: 'carlos@familia.com', role: 'guardian', organizationId: null }],
+  ]);
+
+  const studentProfiles = new Map([
+    ['stu-1', { userId: 'stu-1', fullName: 'Sofía Pérez', nationalId: 'V-30111222', schoolYear: '3er Año', section: 'A', institution: 'Colegio STEM', classroomId: 'cls-1', classroom: { id: 'cls-1', code: 'MAGIA-01', name: 'Robótica 3A', gradeLevel: '3er Año', teacherId: 'teacher-1' } }],
+    ['stu-other', { userId: 'stu-other', fullName: 'Luis Externo', nationalId: 'V-99999999', schoolYear: '4to Año', section: 'B', institution: 'Otro Colegio', classroomId: null, classroom: null }],
+  ]);
+
+  const progressRows = [
+    { userId: 'stu-1', courseId: 'electronica-basica', lessonId: 'eb-1', completed: true, score: 78, attempts: 2, xpEarned: 60, completedAt: new Date() },
+    { userId: 'stu-1', courseId: 'electronica-basica', lessonId: 'eb-2', completed: false, score: 55, attempts: 1, xpEarned: 0, completedAt: new Date() },
+  ];
+
+  const guardianLinks = new Map();
+
+  const prisma = {
+    course: { findMany: async () => [] },
+    user: {
+      findUnique: async ({ where }) => {
+        if (where.id) return usersById.get(where.id) || null;
+        if (where.email) {
+          const found = Array.from(usersById.values()).find((u) => u.email === where.email);
+          if (!found) return null;
+          return { ...found, studentProfile: studentProfiles.get(found.id) || null };
+        }
+        return null;
+      },
+    },
+    studentProfile: {
+      findUnique: async ({ where }) => studentProfiles.get(where.userId) || null,
+    },
+    diagnosticProfile: {
+      findUnique: async ({ where }) => (where.userId === 'stu-1' ? { userId: 'stu-1', xp: 120, streakDays: 4 } : null),
+    },
+    courseProgress: {
+      findMany: async ({ where }) => progressRows.filter((p) => p.userId === where.userId),
+      findUnique: async ({ where }) => {
+        const k = where.userId_courseId_lessonId;
+        return progressRows.find((p) => p.userId === k.userId && p.courseId === k.courseId && p.lessonId === k.lessonId) || null;
+      },
+    },
+    classroom: { count: async () => 0 },
+    academicCalendarConfig: { findUnique: async () => null },
+    guardianStudentLink: {
+      findUnique: async ({ where }) => {
+        const k = where.guardianId_studentId;
+        return guardianLinks.get(`${k.guardianId}:${k.studentId}`) || null;
+      },
+      findMany: async ({ where }) =>
+        Array.from(guardianLinks.values()).filter((l) => l.guardianId === where.guardianId && l.verified),
+      upsert: async ({ where, create, update }) => {
+        const k = where.guardianId_studentId;
+        const key = `${k.guardianId}:${k.studentId}`;
+        const existing = guardianLinks.get(key);
+        const rec = existing ? { ...existing, ...update } : { id: `lnk-${guardianLinks.size + 1}`, ...create };
+        guardianLinks.set(key, rec);
+        return rec;
+      },
+    },
+    organization: {
+      findUnique: async ({ where }) => {
+        if (where.id !== 'org-1') return null;
+        return {
+          id: 'org-1',
+          name: 'Colegio STEM',
+          planName: 'Plan Aula',
+          maxSeats: 40,
+          usedSeats: 1,
+          status: 'active',
+          expiresAt: null,
+          users: [
+            {
+              id: 'stu-1',
+              name: 'Sofía Pérez',
+              email: 'sofia@colegio.edu',
+              diagnosticProfile: { xp: 120, streakDays: 4 },
+              studentProfile: studentProfiles.get('stu-1'),
+              courseProgress: progressRows,
+            },
+          ],
+        };
+      },
+    },
+  };
+
+  const cal = new AcademicCalendarService(prisma);
+  const analytics = new StudentAnalyticsService(prisma, cal);
+  const academy = new AcademyService(prisma, cal, undefined, analytics);
+
+  // 1) Anti-IDOR Institución: puede ver a stu-1 (org-1), bloqueada 403 en stu-other (org-2)
+  const instView = await analytics.getStudentAnalytics('inst-1', 'institution', 'stu-1');
+  assert.equal(instView.summary.averageScore, 67);
+  assert.ok(instView.reviewRecommendations.some((r) => r.lessonId === 'eb-2' && r.priority === 'high'));
+  assert.ok(instView.reviewRecommendations.some((r) => r.lessonId === 'eb-1' && r.priority === 'medium'));
+
+  await assert.rejects(
+    () => analytics.getStudentAnalytics('inst-1', 'institution', 'stu-other'),
+    /no pertenece a tu institución/,
+  );
+
+  const instOverview = await analytics.getInstitutionAnalytics('inst-1', 'institution', { grade: '3er Año' });
+  assert.equal(instOverview.organization.availableSeats, 39);
+  assert.equal(instOverview.students.length, 1);
+
+  // 2) Anti-IDOR Representante: bloqueado antes del vínculo y con documento erróneo; autorizado tras verificación
+  await assert.rejects(
+    () => analytics.getStudentAnalytics('guard-1', 'guardian', 'stu-1'),
+    /vínculo verificado/,
+  );
+  await assert.rejects(
+    () => analytics.linkGuardianToStudent('guard-1', 'guardian', { studentEmail: 'sofia@colegio.edu', nationalId: 'WRONG-ID' }),
+    /No se pudo verificar la identidad/,
+  );
+  await analytics.linkGuardianToStudent('guard-1', 'guardian', {
+    studentEmail: 'sofia@colegio.edu',
+    nationalId: 'V-30111222',
+    relationship: 'Padre',
+  });
+  const guardOverview = await analytics.getGuardianAnalytics('guard-1', 'guardian');
+  assert.equal(guardOverview.totalLinkedStudents, 1);
+  assert.equal(guardOverview.students[0].student.userId, 'stu-1');
+
+  // 3) Acceso Progresivo por Nivel: alumno Principiante bloqueado en curso Avanzado (robotica-drones-vision)
+  await assert.rejects(
+    () =>
+      academy.completeLesson(
+        'stu-1',
+        { courseId: 'robotica-drones-vision', lessonId: 'rdv-1', score: 100 },
+        'user',
+      ),
+    /desbloquear|Nivel bloqueado/,
+  );
+
+  // Al completar un curso Principiante al 100%, se desbloquea Intermedio (pero Avanzado sigue bloqueado)
+  const progAccess = computeProgressiveAccessFromData({
+    courses: [
+      { id: 'c-beg', title: 'Base', audience: 'student', level: 'Principiante', lessons: [{ id: 'l1', title: 'L1' }] },
+      { id: 'c-int', title: 'Medio', audience: 'student', level: 'Intermedio', lessons: [{ id: 'i1', title: 'I1' }] },
+      { id: 'c-adv', title: 'Pro', audience: 'student', level: 'Avanzado', lessons: [{ id: 'a1', title: 'A1' }] },
+    ],
+    progress: [{ courseId: 'c-beg', lessonId: 'l1', completed: true, score: 90 }],
+    passingPercent: 70,
+    isSupervisor: false,
+  });
+  assert.equal(progAccess.courseLocks['c-beg'].locked, false);
+  assert.equal(progAccess.courseLocks['c-int'].locked, false);
+  assert.equal(progAccess.courseLocks['c-adv'].locked, true);
 });
