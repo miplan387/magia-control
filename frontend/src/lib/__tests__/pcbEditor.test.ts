@@ -7,6 +7,11 @@ import {
   mergeImportedComponents,
 } from '../customComponentLibrary';
 import {
+  computeOscilloscopeReadout,
+  formatFrequencyMetric,
+  formatVoltageMetric,
+} from '../oscilloscopeMetrics';
+import {
   createDefaultTitleBlock,
   parseMagiaProjectFile,
   serializeMagiaProjectFile,
@@ -673,6 +678,52 @@ export function runAllPcbEditorTests(): { passed: number; total: number; details
           merged[0].id !== 'mcu_esp32_devkit',
           'mergeImportedComponents renombra IDs colisionados para no sobrescribir built-ins',
         );
+      },
+    },
+
+    // =========================================================================
+    // TEST 11: Indicadores numéricos del Osciloscopio Digital (Amplitud y Frecuencia)
+    // =========================================================================
+    {
+      name: 'Test 11 — Osciloscopio Digital: cálculo y formato de Amplitud (mV/V) y Frecuencia (Hz/kHz/MHz), DC y sin señal',
+      fn: () => {
+        assertEqual(formatVoltageMetric(0.45), '450.0 mV', 'Voltajes < 1V se muestran en mV');
+        assertEqual(formatVoltageMetric(3.3), '3.30 V', 'Voltajes >= 1V se muestran en V');
+        assertEqual(formatFrequencyMetric(50), '50.00 Hz', 'Frecuencias bajas en Hz');
+        assertEqual(formatFrequencyMetric(2500), '2.50 kHz', 'Frecuencias >= 1000 Hz en kHz');
+        assertEqual(formatFrequencyMetric(1_200_000), '1.20 MHz', 'Frecuencias >= 1 MHz en MHz');
+
+        // 1) Señal senoidal AC activa (5 Vpp -> 2.50 V pico, 1 kHz -> T = 1.00 ms)
+        const acRead = computeOscilloscopeReadout(
+          { waveform: 'sine', freqHz: 1000, vpp: 5, offsetV: 2.5 },
+          2.5,
+          true,
+        );
+        assertEqual(acRead.status, 'signal', 'Señal AC detectada como signal');
+        assertEqual(acRead.amplitudeLabel, '2.50 V', 'Amplitud pico = 2.50 V');
+        assertEqual(acRead.vppLabel, '5.00 V', 'Amplitud pico-pico = 5.00 V');
+        assertEqual(acRead.frequencyLabel, '1.00 kHz', 'Frecuencia = 1.00 kHz');
+        assertEqual(acRead.periodLabel, '1.00 ms', 'Período = 1.00 ms');
+
+        // 2) Señal DC estática (3.3 V)
+        const dcRead = computeOscilloscopeReadout(undefined, 3.3, true);
+        assertEqual(dcRead.status, 'dc', 'Señal DC detectada limpiamente');
+        assertEqual(dcRead.amplitudeLabel, '3.30 V', 'Amplitud DC = 3.30 V');
+        assertEqual(dcRead.frequencyLabel, 'DC (0 Hz)', 'Frecuencia DC muestra DC (0 Hz)');
+
+        // 3) Sin señal (0 V)
+        const emptyRead = computeOscilloscopeReadout(undefined, 0, true);
+        assertEqual(emptyRead.status, 'idle', '0 V sin onda -> estado idle');
+        assertEqual(emptyRead.frequencyLabel, 'Sin señal', 'Sin señal muestra estado limpio');
+
+        // 4) Simulación detenida
+        const pausedRead = computeOscilloscopeReadout(
+          { waveform: 'square', freqHz: 500, vpp: 3.3, offsetV: 1.65 },
+          1.65,
+          false,
+        );
+        assertEqual(pausedRead.status, 'idle', 'Simulación pausada -> estado idle');
+        assertEqual(pausedRead.frequencyLabel, 'Detenido', 'Simulación pausada muestra Detenido');
       },
     },
   ];

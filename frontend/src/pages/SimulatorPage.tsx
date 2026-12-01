@@ -97,6 +97,9 @@ import { DashboardLayout } from '../components/DashboardLayout';
 import { KiCadSchematicModal } from '../components/simulator/KiCadSchematicModal';
 import { renderHighResComponentArtwork } from '../components/simulator/HighResComponentArtwork';
 import { ComponentCreatorModal } from '../components/simulator/ComponentCreatorModal';
+import { OscilloscopeUsageModal } from '../components/simulator/OscilloscopeUsageModal';
+import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
+import { computeOscilloscopeReadout } from '../lib/oscilloscopeMetrics';
 import {
   loadUserCustomComponents,
   saveUserCustomComponents,
@@ -1241,6 +1244,7 @@ const VirtualInstrumentDialog: React.FC<InstrumentPanelProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hold, setHold] = useState(false);
+  const [oscUsageOpen, setOscUsageOpen] = useState(false);
 
   const isWideCanvas =
     def.symbolType === 'oscilloscope_digital' ||
@@ -1799,6 +1803,117 @@ const VirtualInstrumentDialog: React.FC<InstrumentPanelProps> = ({
               />
             </Box>
 
+            {/* Indicadores numéricos en tiempo real (Amplitud y Frecuencia) — exclusivos del Osciloscopio Digital */}
+            {def.symbolType === 'oscilloscope_digital' && (() => {
+              const ch1Read = computeOscilloscopeReadout(ch1Sig, ch1V, running);
+              const ch2Read = computeOscilloscopeReadout(ch2Sig, ch2V, running);
+              const showCh2 = ch2Read.status !== 'idle' || Math.abs(ch2V) >= 0.005;
+              return (
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: showCh2 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))',
+                    gap: 1,
+                    p: 1,
+                    borderRadius: 2,
+                    backgroundColor: 'rgba(2, 16, 24, 0.92)',
+                    border: '1px solid rgba(0, 245, 212, 0.35)',
+                  }}
+                >
+                  <Box
+                    sx={{
+                      px: 1.25,
+                      py: 0.75,
+                      borderRadius: 1.5,
+                      backgroundColor: 'rgba(0, 245, 212, 0.08)',
+                      border: '1px solid rgba(0, 245, 212, 0.25)',
+                    }}
+                  >
+                    <Typography variant="caption" sx={{ color: '#94A3B8', fontWeight: 800, display: 'block', fontSize: '0.66rem' }}>
+                      CH1 · AMPLITUD ({ch1Read.status === 'signal' ? 'Vp / Vpp' : ch1Read.waveformLabel})
+                    </Typography>
+                    <Typography
+                      variant="subtitle1"
+                      sx={{
+                        color: '#00F5D4',
+                        fontWeight: 900,
+                        fontFamily: '"JetBrains Mono", monospace',
+                        lineHeight: 1.2,
+                      }}
+                    >
+                      {ch1Read.amplitudeLabel}
+                      {ch1Read.status === 'signal' && (
+                        <Typography
+                          component="span"
+                          variant="caption"
+                          sx={{ ml: 0.75, color: '#67E8F9', fontWeight: 700, fontFamily: 'monospace' }}
+                        >
+                          ({ch1Read.vppLabel} pp)
+                        </Typography>
+                      )}
+                    </Typography>
+                  </Box>
+
+                  <Box
+                    sx={{
+                      px: 1.25,
+                      py: 0.75,
+                      borderRadius: 1.5,
+                      backgroundColor: 'rgba(56, 189, 248, 0.08)',
+                      border: '1px solid rgba(56, 189, 248, 0.28)',
+                    }}
+                  >
+                    <Typography variant="caption" sx={{ color: '#94A3B8', fontWeight: 800, display: 'block', fontSize: '0.66rem' }}>
+                      CH1 · FRECUENCIA {ch1Read.periodLabel !== '—' ? `(T = ${ch1Read.periodLabel})` : ''}
+                    </Typography>
+                    <Typography
+                      variant="subtitle1"
+                      sx={{
+                        color: '#38BDF8',
+                        fontWeight: 900,
+                        fontFamily: '"JetBrains Mono", monospace',
+                        lineHeight: 1.2,
+                      }}
+                    >
+                      {ch1Read.frequencyLabel}
+                    </Typography>
+                  </Box>
+
+                  {showCh2 && (
+                    <>
+                      <Box
+                        sx={{
+                          px: 1.25,
+                          py: 0.55,
+                          borderRadius: 1.5,
+                          backgroundColor: 'rgba(255, 0, 229, 0.08)',
+                          border: '1px solid rgba(255, 0, 229, 0.25)',
+                        }}
+                      >
+                        <Typography variant="caption" sx={{ color: '#F0ABFC', fontWeight: 800, fontFamily: 'monospace', fontSize: '0.72rem' }}>
+                          CH2 Amplitud: {ch2Read.amplitudeLabel}
+                          {ch2Read.status === 'signal' ? ` (${ch2Read.vppLabel} pp)` : ''}
+                        </Typography>
+                      </Box>
+                      <Box
+                        sx={{
+                          px: 1.25,
+                          py: 0.55,
+                          borderRadius: 1.5,
+                          backgroundColor: 'rgba(255, 0, 229, 0.08)',
+                          border: '1px solid rgba(255, 0, 229, 0.25)',
+                        }}
+                      >
+                        <Typography variant="caption" sx={{ color: '#F0ABFC', fontWeight: 800, fontFamily: 'monospace', fontSize: '0.72rem' }}>
+                          CH2 Frecuencia: {ch2Read.frequencyLabel}
+                        </Typography>
+                      </Box>
+                    </>
+                  )}
+                </Box>
+              );
+            })()}
+
             <Grid container spacing={2} alignItems="center">
               <Grid item xs={6} sm={3}>
                 <FormControl fullWidth size="small">
@@ -1857,18 +1972,38 @@ const VirtualInstrumentDialog: React.FC<InstrumentPanelProps> = ({
               </Grid>
             </Grid>
 
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-              <Chip
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <Chip
+                  size="small"
+                  label={`CH1: ${ch1V.toFixed(2)}V ${ch1Sig ? `· ${ch1Sig.freqHz} Hz (${ch1Sig.waveform})` : '(DC)'}`}
+                  sx={{ backgroundColor: 'rgba(0,245,212,0.16)', color: '#00F5D4', fontWeight: 700 }}
+                />
+                <Chip
+                  size="small"
+                  label={`CH2: ${ch2V.toFixed(2)}V ${ch2Sig ? `· ${ch2Sig.freqHz} Hz (${ch2Sig.waveform})` : '(DC)'}`}
+                  sx={{ backgroundColor: 'rgba(255,0,229,0.16)', color: '#FF66EE', fontWeight: 700 }}
+                />
+              </Box>
+              <Button
                 size="small"
-                label={`CH1: ${ch1V.toFixed(2)}V ${ch1Sig ? `· ${ch1Sig.freqHz} Hz (${ch1Sig.waveform})` : '(DC)'}`}
-                sx={{ backgroundColor: 'rgba(0,245,212,0.16)', color: '#00F5D4', fontWeight: 700 }}
-              />
-              <Chip
-                size="small"
-                label={`CH2: ${ch2V.toFixed(2)}V ${ch2Sig ? `· ${ch2Sig.freqHz} Hz (${ch2Sig.waveform})` : '(DC)'}`}
-                sx={{ backgroundColor: 'rgba(255,0,229,0.16)', color: '#FF66EE', fontWeight: 700 }}
-              />
+                variant="outlined"
+                color="info"
+                startIcon={<HelpOutlineRoundedIcon />}
+                onClick={() => setOscUsageOpen(true)}
+                sx={{ fontWeight: 800, borderRadius: 2, px: 1.5 }}
+              >
+                Uso
+              </Button>
             </Box>
+
+            <OscilloscopeUsageModal
+              open={oscUsageOpen}
+              onClose={() => setOscUsageOpen(false)}
+              isAnalog={def.symbolType === 'oscilloscope_analog'}
+              vDiv={Number(instrument.params.vDiv ?? 2)}
+              msDiv={Number(instrument.params.msDiv ?? 5)}
+            />
           </Box>
         )}
 
