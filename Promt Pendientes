@@ -60,6 +60,8 @@ Otros detalles:
 -Es importante comprobar que el usuario pueda estirar cualquier cable seleccionado con el mouse, del esquematico tanto en vertical como horizontal y que se pueda editar tanto la referencia como el nombre de las etiquedas de cada componente, porque aún no lo ha podido resolver.
 -Que agregue un boton al menu del lienzo llamado "Sincronizar" para que tanto el diseño esquematico como el diseño del simulador se sincronicen ambos.
 
+-En las evaluacionnes continuas, se debe desactivar o bloquear el boton "Siguiente Ficha" hasta que el alumno compruebe la leccion en el Laboratorio (Boton: "Probar en el Laboratorio". Una vez que el alumno haya comprobado el concepto en el laboratorio virtual, regresa a la leccion, se desactiva el Boton de 
+
 
 
  

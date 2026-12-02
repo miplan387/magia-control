@@ -29,6 +29,8 @@ export interface MagiaAssistantContextValue {
   toggleExpanded: () => void;
   setOpen: (value: boolean) => void;
   setLessonContext: (registration: ActiveLessonRegistration | null) => void;
+  startVirtualWorkshopGuide: (registration: ActiveLessonRegistration, initialPrompt?: string) => void;
+  clearVirtualWorkshopGuide: () => void;
   sendExternalPrompt: (prompt: string) => void;
 }
 
@@ -48,6 +50,21 @@ export const MagiaAssistantProvider: React.FC<{ children: React.ReactNode }> = (
       dispatch({ type: 'SET_LESSON_CONTEXT', payload }),
     [],
   );
+  const startVirtualWorkshopGuide = useCallback(
+    (registration: ActiveLessonRegistration, initialPrompt?: string) => {
+      dispatch({
+        type: 'START_WORKSHOP_GUIDE',
+        registration,
+        initialPrompt: initialPrompt?.trim() || undefined,
+        id: Date.now(),
+      });
+    },
+    [],
+  );
+  const clearVirtualWorkshopGuide = useCallback(
+    () => dispatch({ type: 'CLEAR_WORKSHOP_GUIDE' }),
+    [],
+  );
   const sendExternalPrompt = useCallback((prompt: string) => {
     const clean = prompt.trim();
     if (!clean) return;
@@ -55,8 +72,13 @@ export const MagiaAssistantProvider: React.FC<{ children: React.ReactNode }> = (
   }, []);
 
   const effective = useMemo(
-    () => resolveEffectiveMagiaRegistration(state.lessonRegistration, location.pathname),
-    [state.lessonRegistration, location.pathname],
+    () =>
+      resolveEffectiveMagiaRegistration(
+        state.lessonRegistration,
+        location.pathname,
+        state.workshopGuide,
+      ),
+    [state.lessonRegistration, state.workshopGuide, location.pathname],
   );
 
   const value = useMemo<MagiaAssistantContextValue>(
@@ -65,7 +87,7 @@ export const MagiaAssistantProvider: React.FC<{ children: React.ReactNode }> = (
       isExpanded: state.isExpanded,
       lessonContext: effective.context,
       lessonKey: effective.lessonKey,
-      hasExplicitLessonContext: Boolean(state.lessonRegistration),
+      hasExplicitLessonContext: Boolean(state.lessonRegistration || state.workshopGuide),
       externalPrompt: state.externalPrompt,
       openWidget,
       openExpanded,
@@ -73,12 +95,15 @@ export const MagiaAssistantProvider: React.FC<{ children: React.ReactNode }> = (
       toggleExpanded,
       setOpen,
       setLessonContext,
+      startVirtualWorkshopGuide,
+      clearVirtualWorkshopGuide,
       sendExternalPrompt,
     }),
     [
       state.isOpen,
       state.isExpanded,
       state.lessonRegistration,
+      state.workshopGuide,
       state.externalPrompt,
       effective,
       openWidget,
@@ -87,6 +112,8 @@ export const MagiaAssistantProvider: React.FC<{ children: React.ReactNode }> = (
       toggleExpanded,
       setOpen,
       setLessonContext,
+      startVirtualWorkshopGuide,
+      clearVirtualWorkshopGuide,
       sendExternalPrompt,
     ],
   );

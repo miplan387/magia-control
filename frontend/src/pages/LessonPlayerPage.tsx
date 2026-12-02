@@ -1,9 +1,10 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   AppBar,
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Container,
@@ -16,8 +17,6 @@ import {
   Radio,
   RadioGroup,
   Snackbar,
-  Tab,
-  Tabs,
   ToggleButton,
   ToggleButtonGroup,
   Toolbar,
@@ -33,8 +32,6 @@ import ScienceRoundedIcon from '@mui/icons-material/ScienceRounded';
 import EmojiEventsRoundedIcon from '@mui/icons-material/EmojiEventsRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
-import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
-import QuizRoundedIcon from '@mui/icons-material/QuizRounded';
 import MapRoundedIcon from '@mui/icons-material/MapRounded';
 import LocationOnRoundedIcon from '@mui/icons-material/LocationOnRounded';
 import HomeRoundedIcon from '@mui/icons-material/HomeRounded';
@@ -49,9 +46,50 @@ import RestartAltRoundedIcon from '@mui/icons-material/RestartAltRounded';
 import RocketLaunchRoundedIcon from '@mui/icons-material/RocketLaunchRounded';
 import LightbulbRoundedIcon from '@mui/icons-material/LightbulbRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import { useNavigate, useParams } from 'react-router-dom';
+import { AdminEvaluationConfigModal } from '../components/academy/AdminEvaluationConfigModal';
 import { AdminLessonManagerModal } from '../components/academy/AdminLessonManagerModal';
 import { AiFirmwarePracticeCard } from '../components/academy/AiFirmwarePracticeCard';
+import { LearningFlowStepper } from '../components/academy/LearningFlowStepper';
+import { LessonSummaryClosureCard } from '../components/academy/LessonSummaryClosureCard';
+import { LessonVideoPlayer } from '../components/academy/LessonVideoPlayer';
+import {
+  MagicCelebrationOverlay,
+  type MagicCelebrationEvent,
+} from '../components/academy/MagicCelebrationOverlay';
+import { Step1ConceptRunner } from '../components/academy/Step1ConceptRunner';
+import {
+  buildConceptLearningCards,
+  buildVirtualWorkshopMerlinGuide,
+  canOpenVirtualWorkshop,
+  computeStep1EvaluationSummary,
+  createStep1Session,
+  formatVirtualWorkshopLabel,
+  isMicrocontrollerLesson,
+  loadAdminEvaluationConfig,
+  parseVideoSource,
+  resetAdminEvaluationConfig,
+  resolveLearningFlowGuide,
+  resolveLessonFormat,
+  resolveLessonNavigationGates,
+  resolveLessonPracticeVideoSource,
+  resolveSixStepFlowGates,
+  saveAdminEvaluationConfig,
+  shouldShowAiFirmwarePracticeCard,
+} from '../lib/academy/evaluationEngine';
+import type {
+  AdminEvaluationConfig,
+  MagicCelebrationKind,
+  Step1SessionState,
+} from '../lib/academy/evaluationEngine';
+import {
+  isMagicSoundMuted,
+  playLabSuccessSound,
+  playLessonApprovedSound,
+  playQuizSuccessSound,
+  toggleMagicSoundMuted,
+} from '../lib/academy/magicSound';
 import { useMagiaAssistant } from '../contexts/MagiaAssistantContext';
 import { academyApi, projectsApi } from '../lib/api';
 import type {
@@ -169,7 +207,9 @@ export const LessonPlayerPage: React.FC = () => {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const [activeTab, setActiveTab] = useState<'theory' | 'lab' | 'quiz' | 'finished'>('theory');
+  const [activeTab, setActiveTab] = useState<
+    'theory' | 'lab' | 'quiz' | 'workshop' | 'video' | 'summary' | 'finished'
+  >('theory');
   const [qIndex, setQIndex] = useState(0);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
@@ -182,12 +222,89 @@ export const LessonPlayerPage: React.FC = () => {
   const [lessonPassed, setLessonPassed] = useState(true);
   const [praiseMessage, setPraiseMessage] = useState('');
   const [newBadges, setNewBadges] = useState<StudentBadge[]>([]);
-  const [muted, setMuted] = useState(soundFx.isMuted());
+  const [muted, setMuted] = useState<boolean>(() => isMagicSoundMuted());
+  const [labMissionCompletedByKey, setLabMissionCompletedByKey] = useState<Record<string, boolean>>({});
+  const [quizPassedByKey, setQuizPassedByKey] = useState<Record<string, boolean>>({});
+  const [workshopCompletedByKey, setWorkshopCompletedByKey] = useState<Record<string, boolean>>({});
+  const [workshopChecklistByKey, setWorkshopChecklistByKey] = useState<Record<string, number[]>>({});
+  const [videoCompletedByKey, setVideoCompletedByKey] = useState<Record<string, boolean>>({});
+  const [celebration, setCelebration] = useState<MagicCelebrationEvent | null>(null);
   const [snackbar, setSnackbar] = useState('');
   const [adminEditOpen, setAdminEditOpen] = useState(false);
+  const [evalConfig, setEvalConfig] = useState<AdminEvaluationConfig>(() =>
+    loadAdminEvaluationConfig(),
+  );
+  const [adminEvalConfigOpen, setAdminEvalConfigOpen] = useState(false);
+  const [step1SessionsByKey, setStep1SessionsByKey] = useState<
+    Record<string, Step1SessionState>
+  >({});
   const [masteredBlocks, setMasteredBlocks] = useState<number[]>([]);
-  const { setLessonContext, sendExternalPrompt } = useMagiaAssistant();
+  const { setLessonContext, sendExternalPrompt, startVirtualWorkshopGuide } = useMagiaAssistant();
   const isAdmin = user?.role === 'admin';
+
+  const lessonKey = course && lesson ? `${course.id}:${lesson.id}` : '';
+  const lessonFormat = useMemo(() => resolveLessonFormat(course?.level), [course?.level]);
+  const conceptCards = useMemo(
+    () => (lesson ? buildConceptLearningCards(lesson, lessonFormat) : []),
+    [lesson, lessonFormat],
+  );
+  const currentStep1Session = useMemo<Step1SessionState | null>(() => {
+    if (!lessonKey) return null;
+    return step1SessionsByKey[lessonKey] ?? createStep1Session(lessonKey, lessonFormat);
+  }, [lessonKey, lessonFormat, step1SessionsByKey]);
+
+  const triggerMagicCelebration = (
+    kind: MagicCelebrationKind,
+    streak?: number,
+    badgeTitle?: string,
+  ) => {
+    setCelebration({
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      kind,
+      tier: kind === 'lesson' ? 'grand' : 'micro',
+      streak,
+      badgeTitle,
+    });
+    if (kind === 'quiz') {
+      playQuizSuccessSound(undefined, streak);
+    } else if (kind === 'lab') {
+      playLabSuccessSound();
+    } else {
+      playLessonApprovedSound();
+    }
+  };
+
+  const handleStep1SessionChange = (next: Step1SessionState) => {
+    if (!lessonKey) return;
+    const prevSession = step1SessionsByKey[lessonKey];
+    if (!prevSession?.completed && next.completed) {
+      const summary = computeStep1EvaluationSummary(next, conceptCards, evalConfig);
+      if (summary.passed) {
+        triggerMagicCelebration('lab', next.bestStreak, summary.badge.title);
+      }
+    }
+    setStep1SessionsByKey((prev) => ({
+      ...prev,
+      [lessonKey]: next,
+    }));
+  };
+
+  // Sincroniza masteredBlocks con las fichas dominadas en Step1ConceptRunner
+  useEffect(() => {
+    if (!currentStep1Session) {
+      setMasteredBlocks([]);
+      return;
+    }
+    const blockIndicesSet = new Set<number>();
+    for (const cardIdx of currentStep1Session.masteredCardIndices) {
+      const card = conceptCards[cardIdx];
+      if (!card) continue;
+      for (const bIdx of card.sourceBlockIndices) {
+        blockIndicesSet.add(bIdx);
+      }
+    }
+    setMasteredBlocks(Array.from(blockIndicesSet).sort((a, b) => a - b));
+  }, [currentStep1Session, conceptCards]);
 
   const reloadCurrentCourse = async (targetLessonId = lessonId) => {
     try {
@@ -369,6 +486,40 @@ export const LessonPlayerPage: React.FC = () => {
   const ideBridge = getLessonIdeBridge(course.id, lesson.title, labType);
   const currentQuestion = lesson.questions[qIndex];
   const comboMultiplier = comboStreak >= 3 ? 2 : comboStreak >= 2 ? 1.5 : 1;
+  const isMcuLesson = isMicrocontrollerLesson(lesson);
+  const practiceVideoSource = resolveLessonPracticeVideoSource({
+    lessonKey,
+    lessonId: lesson.id,
+    lessonIndex: currentLessonIndex,
+    lessonVideoUrl: lesson.videoUrl,
+    config: evalConfig,
+  });
+  const hasValidPracticeVideo = parseVideoSource(practiceVideoSource).kind !== 'none';
+  const hasRequiredVideo = hasValidPracticeVideo && evalConfig.requireVideoWatch !== false;
+  const isCurrentVideoCompleted = Boolean(lessonKey && videoCompletedByKey[lessonKey]);
+  const isCurrentQuizPassed = Boolean(lessonKey && quizPassedByKey[lessonKey]);
+  const isCurrentWorkshopCompleted = Boolean(lessonKey && workshopCompletedByKey[lessonKey]);
+  const isCurrentLabCompleted = Boolean(
+    (lessonKey && labMissionCompletedByKey[lessonKey]) || currentPracticeCompletion?.completed,
+  );
+  const navGates = resolveLessonNavigationGates({
+    session: currentStep1Session,
+    cards: conceptCards,
+    evalConfig,
+    lessonApproved: isLessonApproved(lesson.id),
+    hasInteractiveLab,
+    labMissionCompleted: isCurrentLabCompleted,
+    hasRequiredVideo: false,
+    videoCompleted: isCurrentVideoCompleted,
+  });
+  const sixStepGates = resolveSixStepFlowGates({
+    step1Approved: navGates.step1Approved,
+    quizPassed: isCurrentQuizPassed,
+    workshopCompleted: isCurrentWorkshopCompleted,
+    hasRequiredVideo,
+    videoCompleted: isCurrentVideoCompleted,
+    lessonApproved: isLessonApproved(lesson.id),
+  });
 
   const handleOpenInIde = async () => {
     setOpeningIde(true);
@@ -403,7 +554,11 @@ export const LessonPlayerPage: React.FC = () => {
   };
 
   const handleMissionBonus = (amount = 20) => {
+    if (lessonKey) {
+      setLabMissionCompletedByKey((prev) => ({ ...prev, [lessonKey]: true }));
+    }
     setBonusXp((b) => b + amount);
+    triggerMagicCelebration('lab');
     setSnackbar(`¡Misión interactiva superada! +${amount} XP Bonus añadidos.`);
   };
 
@@ -411,11 +566,12 @@ export const LessonPlayerPage: React.FC = () => {
     if (selectedOpt === null || !currentQuestion) return;
     setChecked(true);
     if (selectedOpt === currentQuestion.correctIndex) {
-      soundFx.playSuccessXp();
+      const nextStreak = comboStreak + 1;
+      triggerMagicCelebration('quiz', nextStreak);
       setCorrectCount((c) => c + 1);
-      setComboStreak((s) => s + 1);
+      setComboStreak(nextStreak);
     } else {
-      soundFx.playErrorBuzz();
+      if (!muted) soundFx.playErrorBuzz();
       setComboStreak(0);
       setHearts((h) => Math.max(0, h - 1));
     }
@@ -427,7 +583,7 @@ export const LessonPlayerPage: React.FC = () => {
     setSnackbar('¡Repaso completado! Recuperaste +1 ❤️ vida.');
   };
 
-  const handleNextQuestion = async () => {
+  const handleNextQuestion = () => {
     if (qIndex + 1 < lesson.questions.length) {
       setQIndex((i) => i + 1);
       setSelectedOpt(null);
@@ -437,10 +593,43 @@ export const LessonPlayerPage: React.FC = () => {
 
     const score = Math.round((correctCount / Math.max(1, lesson.questions.length)) * 100);
     const passedLocally = score >= passingPercent;
+    const earned = passedLocally ? Math.round(lesson.xpReward * comboMultiplier) + bonusXp : 0;
+    const praise = passedLocally
+      ? `🎉 ¡Excelente trabajo! Superaste el reto de "${lesson.title}" con ${score}%.`
+      : `Obtuviste ${score}%. Necesitas al menos ${passingPercent}% para aprobar el reto y avanzar al Taller Virtual.`;
+
+    // El guardado oficial de "Lección Completada" en backend (+XP e insignias)
+    // se difiere exclusivamente al botón "Completar Lección ✓" del Paso 6.
+    setLastScore(score);
+    setLessonPassed(passedLocally);
+    setPraiseMessage(praise);
+    setXpAwarded(earned);
+
+    if (passedLocally) {
+      if (lessonKey) {
+        setQuizPassedByKey((prev) => ({ ...prev, [lessonKey]: true }));
+      }
+      triggerMagicCelebration('lab');
+      setActiveTab('workshop');
+    } else {
+      if (!muted) soundFx.playErrorBuzz();
+      setActiveTab('finished');
+    }
+  };
+
+  const handleOfficialCompleteLesson = async () => {
+    if (!currentStep1Session) return;
+    const summary = computeStep1EvaluationSummary(
+      currentStep1Session,
+      conceptCards,
+      evalConfig,
+    );
+    const finalScore = lastScore > 0 ? lastScore : summary.percentage;
+    const passedLocally = finalScore >= passingPercent;
     let earned = passedLocally ? Math.round(lesson.xpReward * comboMultiplier) + bonusXp : 0;
     let praise = passedLocally
-      ? `🎉 ¡Excelente trabajo! Aprobaste "${lesson.title}" con ${score}%.`
-      : `Obtuviste ${score}%. Necesitas al menos ${passingPercent}% para aprobar esta lección y desbloquear la siguiente.`;
+      ? `🎉 ¡Excelente trabajo! Aprobaste "${lesson.title}" con ${finalScore}%.`
+      : `Obtuviste ${finalScore}%. Necesitas al menos ${passingPercent}% para aprobar esta lección.`;
     let unlockedNow: StudentBadge[] = [];
     let finalPassed = passedLocally;
 
@@ -449,7 +638,7 @@ export const LessonPlayerPage: React.FC = () => {
         const res = await academyApi.completeLesson({
           courseId: course.id,
           lessonId: lesson.id,
-          score,
+          score: finalScore,
         });
         finalPassed = res.passed;
         earned = res.passed ? Math.round(res.xpAwarded * comboMultiplier) + bonusXp : 0;
@@ -469,16 +658,12 @@ export const LessonPlayerPage: React.FC = () => {
       }
     }
 
-    setLastScore(score);
+    setLastScore(finalScore);
     setLessonPassed(finalPassed);
     setPraiseMessage(praise);
     setNewBadges(unlockedNow);
     setXpAwarded(earned);
-    if (finalPassed) {
-      soundFx.playFanfare();
-    } else {
-      soundFx.playErrorBuzz();
-    }
+    triggerMagicCelebration('lesson', summary.bestStreak, summary.badge.title);
     setActiveTab('finished');
   };
 
@@ -562,8 +747,6 @@ export const LessonPlayerPage: React.FC = () => {
     }
   };
 
-  const CARD_ACCENTS = ['#00D4FF', '#FF00E5', '#10B981', '#F59E0B'];
-
   return (
     <Box
       sx={{
@@ -626,10 +809,17 @@ export const LessonPlayerPage: React.FC = () => {
                 variant="outlined"
                 sx={{ fontWeight: 800, borderColor: '#EF4444' }}
               />
-              <Tooltip title={muted ? 'Activar sonidos FX' : 'Silenciar sonidos FX'}>
+              <Tooltip title={muted ? 'Activar sonidos mágicos' : 'Silenciar sonidos mágicos'}>
                 <IconButton
                   size="small"
-                  onClick={() => setMuted(soundFx.toggleMute())}
+                  aria-label={muted ? 'Activar sonidos mágicos' : 'Silenciar sonidos mágicos'}
+                  onClick={() => {
+                    const nextMuted = toggleMagicSoundMuted();
+                    setMuted(nextMuted);
+                    if (soundFx.isMuted() !== nextMuted) {
+                      soundFx.toggleMute();
+                    }
+                  }}
                   color={muted ? 'default' : 'secondary'}
                 >
                   {muted ? <VolumeOffRoundedIcon /> : <VolumeUpRoundedIcon />}
@@ -883,16 +1073,28 @@ export const LessonPlayerPage: React.FC = () => {
                     </ToggleButtonGroup>
                     <Chip label={`+${lesson.xpReward} XP`} color="secondary" size="small" sx={{ fontWeight: 800 }} />
                     {isAdmin && (
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="secondary"
-                        startIcon={<EditRoundedIcon />}
-                        onClick={() => setAdminEditOpen(true)}
-                        sx={{ fontWeight: 800, py: 0.25 }}
-                      >
-                        Editar Lección
-                      </Button>
+                      <>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="secondary"
+                          startIcon={<EditRoundedIcon />}
+                          onClick={() => setAdminEditOpen(true)}
+                          sx={{ fontWeight: 800, py: 0.25 }}
+                        >
+                          Editar Lección
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="primary"
+                          startIcon={<TuneRoundedIcon />}
+                          onClick={() => setAdminEvalConfigOpen(true)}
+                          sx={{ fontWeight: 800, py: 0.25 }}
+                        >
+                          Configurar Evaluación (Admin)
+                        </Button>
+                      </>
                     )}
                   </Box>
                 </Box>
@@ -992,69 +1194,271 @@ export const LessonPlayerPage: React.FC = () => {
               ) : (
                 <>
                   {activeTab !== 'finished' && (
-                    <Paper sx={{ borderRadius: 3, border: '1px solid', borderColor: 'divider' }}>
-                      <Tabs
-                        value={activeTab}
-                        onChange={(_, v) => setActiveTab(v)}
-                        variant="scrollable"
-                        scrollButtons="auto"
-                        sx={{ px: 1.5 }}
-                      >
-                        <Tab
-                          value="theory"
-                          icon={<MenuBookRoundedIcon />}
-                          iconPosition="start"
-                          label="1. Aprendiendo (Conceptos)"
-                        />
-                        {hasInteractiveLab && (
-                          <Tab
-                            value="lab"
-                            icon={<BoltRoundedIcon />}
-                            iconPosition="start"
-                            label="2. Probando (Laboratorio)"
-                          />
-                        )}
-                        <Tab
-                          value="quiz"
-                          icon={<QuizRoundedIcon />}
-                          iconPosition="start"
-                          label={`${hasInteractiveLab ? '3' : '2'}. Haciendo (${lessonRequiresIde ? 'Reto + IDE' : 'Reto'} · ${lesson.questions.length} preg.)`}
-                        />
-                      </Tabs>
-                    </Paper>
+                    <LearningFlowStepper
+                      guide={resolveLearningFlowGuide({
+                        activeTab,
+                        session: currentStep1Session,
+                        cards: conceptCards,
+                        gates: navGates,
+                        labCompleted: Boolean(
+                          (lessonKey && labMissionCompletedByKey[lessonKey]) ||
+                            currentPracticeCompletion?.completed,
+                        ),
+                        quizPassed: isCurrentQuizPassed,
+                        workshopCompleted: isCurrentWorkshopCompleted,
+                        hasRequiredVideo,
+                        videoCompleted: isCurrentVideoCompleted,
+                        lessonApproved: isLessonApproved(lesson.id),
+                      })}
+                    />
                   )}
 
               {activeTab === 'lab' && hasInteractiveLab && (
                 <Paper sx={{ p: { xs: 2, md: 3 }, borderRadius: 4, border: '1px solid', borderColor: 'divider' }}>
                   {renderInteractiveLab()}
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, mt: 3, flexWrap: 'wrap' }}>
-                    <Button variant="outlined" color="primary" onClick={() => setActiveTab('theory')}>
-                      ← Paso 1 · Aprendiendo
-                    </Button>
-                    <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
-                      {lessonRequiresIde && (
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1.5, mt: 3, flexWrap: 'wrap' }}>
+                    {isMcuLesson && (
+                      <Tooltip title={navGates.canClickBlocksIde ? '' : navGates.blocksIdeReason} arrow>
+                        <span>
+                          <Button
+                            variant="outlined"
+                            color="success"
+                            startIcon={navGates.canClickBlocksIde ? <RocketLaunchRoundedIcon /> : <LockRoundedIcon />}
+                            disabled={!navGates.canClickBlocksIde || openingIde}
+                            onClick={handleOpenInIde}
+                          >
+                            {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    )}
+
+                    <Tooltip title={navGates.canAccessStep3Tab ? '' : navGates.step3TabReason} arrow>
+                      <span>
                         <Button
-                          variant="outlined"
-                          color="success"
-                          startIcon={<RocketLaunchRoundedIcon />}
-                          disabled={openingIde}
-                          onClick={handleOpenInIde}
+                          variant="contained"
+                          color="secondary"
+                          size="large"
+                          disabled={!navGates.canAccessStep3Tab}
+                          startIcon={!navGates.canAccessStep3Tab ? <LockRoundedIcon /> : undefined}
+                          endIcon={navGates.canAccessStep3Tab ? <ArrowForwardRoundedIcon /> : undefined}
+                          onClick={() => setActiveTab('quiz')}
+                          sx={{ fontWeight: 900, borderRadius: 2.5 }}
                         >
-                          {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
+                          Continuar al Paso 3 · Haciendo y Reto
                         </Button>
-                      )}
-                      <Button
-                        variant="contained"
-                        color="secondary"
-                        size="large"
-                        endIcon={<ArrowForwardRoundedIcon />}
-                        onClick={() => setActiveTab('quiz')}
-                      >
-                        Paso 3 · Haciendo y Reto
-                      </Button>
-                    </Box>
+                      </span>
+                    </Tooltip>
                   </Box>
                 </Paper>
+              )}
+
+              {/* PASO 4 · TALLER VIRTUAL (PROYECTO PRÁCTICO GUIADO POR MAGO MERLÍN) */}
+              {activeTab === 'workshop' && (() => {
+                const merlinGuide = buildVirtualWorkshopMerlinGuide({
+                  courseId: course.id,
+                  courseTitle: course.title,
+                  courseLevel: course.level,
+                  lessonId: lesson.id,
+                  lessonTitle: lesson.title,
+                  lessonSummary: lesson.summary,
+                });
+                return (
+                  <Paper
+                    variant="outlined"
+                    sx={{
+                      p: { xs: 2.5, md: 3.5 },
+                      borderRadius: 4,
+                      borderColor: 'rgba(0, 245, 212, 0.55)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <RocketLaunchRoundedIcon color="primary" />
+                        <Typography variant="h6" fontWeight={900}>
+                          Paso 4 · Proyecto Práctico en el Taller Virtual
+                        </Typography>
+                      </Box>
+                      <Chip
+                        size="small"
+                        color={isCurrentWorkshopCompleted ? 'success' : 'primary'}
+                        icon={isCurrentWorkshopCompleted ? <CheckCircleRoundedIcon /> : <AutoAwesomeRoundedIcon />}
+                        label={isCurrentWorkshopCompleted ? 'Proyecto verificado' : 'Guía activa · Mago Merlín'}
+                        sx={{ fontWeight: 800 }}
+                      />
+                    </Box>
+
+                    <Typography variant="body2" color="text.secondary">
+                      Construye el proyecto práctico de <strong>{lesson.title}</strong> en el <strong>Taller Virtual</strong> siguiendo el flujo guiado por <strong>Mago Merlín</strong> (abre el Taller Virtual o marca el checklist de pasos completados para continuar):
+                    </Typography>
+
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.35, pl: 0.5 }}>
+                      {merlinGuide.steps.map((stepText, stepIdx) => {
+                        const checkedSteps = (lessonKey && workshopChecklistByKey[lessonKey]) || [];
+                        const isChecked = isCurrentWorkshopCompleted || checkedSteps.includes(stepIdx);
+                        return (
+                          <FormControlLabel
+                            key={stepText}
+                            control={
+                              <Checkbox
+                                size="small"
+                                color="success"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (!lessonKey) return;
+                                  const nextChecked = e.target.checked
+                                    ? Array.from(new Set([...checkedSteps, stepIdx]))
+                                    : checkedSteps.filter((idx) => idx !== stepIdx);
+                                  setWorkshopChecklistByKey((prev) => ({
+                                    ...prev,
+                                    [lessonKey]: nextChecked,
+                                  }));
+                                  if (nextChecked.length >= merlinGuide.steps.length) {
+                                    setWorkshopCompletedByKey((prev) => ({
+                                      ...prev,
+                                      [lessonKey]: true,
+                                    }));
+                                  }
+                                }}
+                              />
+                            }
+                            label={
+                              <Typography variant="body2" fontWeight={700}>
+                                {stepText}
+                              </Typography>
+                            }
+                          />
+                        );
+                      })}
+                    </Box>
+
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5, pt: 1 }}>
+                      <Button
+                        variant="outlined"
+                        color="primary"
+                        startIcon={<RocketLaunchRoundedIcon />}
+                        onClick={() => {
+                          if (lessonKey) {
+                            setWorkshopCompletedByKey((prev) => ({ ...prev, [lessonKey]: true }));
+                          }
+                          startVirtualWorkshopGuide(
+                            { lessonKey: merlinGuide.lessonKey, context: merlinGuide.context },
+                            merlinGuide.initialPrompt,
+                          );
+                          navigate(
+                            `/simulator?lessonId=${encodeURIComponent(lesson.id)}&courseId=${encodeURIComponent(course.id)}&mode=practice`,
+                          );
+                        }}
+                        sx={{ fontWeight: 900, borderRadius: 2.5 }}
+                      >
+                        Abrir Taller Virtual
+                      </Button>
+
+                      <Tooltip
+                        title={sixStepGates.canAccessStep5Video ? '' : sixStepGates.step5Reason}
+                        arrow
+                      >
+                        <span>
+                          <Button
+                            variant="contained"
+                            color="success"
+                            size="large"
+                            disabled={!sixStepGates.canAccessStep5Video}
+                            startIcon={!sixStepGates.canAccessStep5Video ? <LockRoundedIcon /> : undefined}
+                            endIcon={sixStepGates.canAccessStep5Video ? <ArrowForwardRoundedIcon /> : undefined}
+                            onClick={() => {
+                              triggerMagicCelebration('lab');
+                              setActiveTab('video');
+                            }}
+                            sx={{ fontWeight: 900, borderRadius: 2.5 }}
+                          >
+                            Continuar al Paso 5 · Video Real
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    </Box>
+                  </Paper>
+                );
+              })()}
+
+              {/* PASO 5 · VIDEO REAL (ÚNICO POR TEMA) */}
+              {activeTab === 'video' && (
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: { xs: 2.5, md: 3.5 },
+                    borderRadius: 4,
+                    borderColor: 'rgba(0, 245, 212, 0.45)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                  }}
+                >
+                  <Typography variant="h6" fontWeight={900}>
+                    Paso 5 · Video de Práctica Real del Tema
+                  </Typography>
+
+                  {hasValidPracticeVideo ? (
+                    <LessonVideoPlayer
+                      videoSource={practiceVideoSource}
+                      required={hasRequiredVideo}
+                      requireFullFinish={true}
+                      completed={isCurrentVideoCompleted}
+                      onVideoCompleted={() => {
+                        if (lessonKey) {
+                          setVideoCompletedByKey((prev) => ({ ...prev, [lessonKey]: true }));
+                        }
+                        triggerMagicCelebration('lab');
+                        setSnackbar('🎬 ¡Video real completado! Ya puedes avanzar al Resumen y Logros.');
+                      }}
+                    />
+                  ) : (
+                    <Alert severity="info" sx={{ borderRadius: 2.5 }}>
+                      Esta lección aún no tiene un video asignado en la configuración de Administración. Puedes avanzar directamente al Resumen y Logros.
+                    </Alert>
+                  )}
+
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', pt: 1 }}>
+                    <Tooltip
+                      title={
+                        sixStepGates.canAccessStep6Summary ? '' : sixStepGates.step6Reason
+                      }
+                      arrow
+                    >
+                      <span>
+                        <Button
+                          variant="contained"
+                          color="primary"
+                          size="large"
+                          disabled={!sixStepGates.canAccessStep6Summary}
+                          startIcon={!sixStepGates.canAccessStep6Summary ? <LockRoundedIcon /> : undefined}
+                          endIcon={sixStepGates.canAccessStep6Summary ? <ArrowForwardRoundedIcon /> : undefined}
+                          onClick={() => setActiveTab('summary')}
+                          sx={{ fontWeight: 900, borderRadius: 2.5 }}
+                        >
+                          Continuar al Resumen
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  </Box>
+                </Paper>
+              )}
+
+              {/* PASO 6 · RESUMEN DEL TEMA, ESTADÍSTICAS Y BOTÓN FINAL */}
+              {activeTab === 'summary' && currentStep1Session && (
+                <LessonSummaryClosureCard
+                  lessonTitle={lesson.title}
+                  cards={conceptCards}
+                  summary={computeStep1EvaluationSummary(currentStep1Session, conceptCards, evalConfig)}
+                  finalAccuracyPercent={lastScore > 0 ? lastScore : computeStep1EvaluationSummary(currentStep1Session, conceptCards, evalConfig).percentage}
+                  completedAlready={isLessonApproved(lesson.id)}
+                  onCompleteLesson={() => {
+                    void handleOfficialCompleteLesson();
+                  }}
+                />
               )}
 
               {activeTab === 'theory' && (
@@ -1088,62 +1492,27 @@ export const LessonPlayerPage: React.FC = () => {
 
                   <LessonMediaResources lesson={lesson} />
 
-                  <Grid container spacing={2} sx={{ mb: 3 }}>
-                    {lesson.theoryBlocks.map((paragraph, idx) => {
-                      const accent = CARD_ACCENTS[idx % CARD_ACCENTS.length];
-                      const isMastered = masteredBlocks.includes(idx);
-                      return (
-                        <Grid item xs={12} md={lesson.theoryBlocks.length >= 2 ? 6 : 12} key={idx}>
-                          <Paper
-                            variant="outlined"
-                            sx={{
-                              p: 2.5,
-                              height: '100%',
-                              borderRadius: 3,
-                              borderLeft: `5px solid ${isMastered ? '#00FF87' : accent}`,
-                              borderColor: isMastered ? 'rgba(0, 255, 135, 0.55)' : undefined,
-                              background: isMastered
-                                ? 'linear-gradient(135deg, rgba(0,255,135,0.12) 0%, transparent 100%)'
-                                : `linear-gradient(135deg, ${accent}12 0%, transparent 100%)`,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              justifyContent: 'space-between',
-                              gap: 1.5,
-                            }}
-                          >
-                            <Box>
-                              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.25 }}>
-                                <Chip
-                                  label={`Concepto #${idx + 1}`}
-                                  size="small"
-                                  sx={{ fontWeight: 800, color: '#0A1128', backgroundColor: isMastered ? '#00FF87' : accent }}
-                                />
-                                <Button
-                                  size="small"
-                                  variant={isMastered ? 'contained' : 'outlined'}
-                                  color={isMastered ? 'success' : 'primary'}
-                                  startIcon={<CheckCircleRoundedIcon />}
-                                  onClick={() => {
-                                    setMasteredBlocks((prev) => {
-                                      if (prev.includes(idx)) return prev.filter((i) => i !== idx);
-                                      soundFx.playSuccessXp();
-                                      return [...prev, idx];
-                                    });
-                                  }}
-                                  sx={{ py: 0.15, px: 1, fontSize: '0.72rem', fontWeight: 800, borderRadius: 2 }}
-                                >
-                                  {isMastered ? '¡Entendido!' : 'Marcar listo'}
-                                </Button>
-                              </Box>
-                              <Typography variant="body1" sx={{ lineHeight: 1.7 }}>
-                                {paragraph}
-                              </Typography>
-                            </Box>
-                          </Paper>
-                        </Grid>
-                      );
-                    })}
-                  </Grid>
+                  {currentStep1Session && (
+                    <Step1ConceptRunner
+                      cards={conceptCards}
+                      session={currentStep1Session}
+                      evalConfig={evalConfig}
+                      onChangeSession={handleStep1SessionChange}
+                      onGoToLab={() => {
+                        setActiveTab(hasInteractiveLab ? 'lab' : 'quiz');
+                      }}
+                      onPlaySuccessSound={() =>
+                        triggerMagicCelebration(
+                          'quiz',
+                          (currentStep1Session?.currentStreak || 0) + 1,
+                        )
+                      }
+                      onPlayErrorSound={() => {
+                        if (!muted) soundFx.playErrorBuzz();
+                      }}
+                      onNotify={(msg) => setSnackbar(msg)}
+                    />
+                  )}
 
                   {lesson.labTool?.promptBuilder && (
                     <PromptEngineeringBuilder
@@ -1161,160 +1530,231 @@ export const LessonPlayerPage: React.FC = () => {
                     />
                   )}
 
-                  {lesson.labTool && (
-                    <Paper
-                      variant="outlined"
-                      sx={{
-                        p: 2.5,
-                        borderRadius: 3,
-                        borderColor: lesson.labTool.blockMission ? '#00F5D4' : '#FF00E5',
-                        background: lesson.labTool.blockMission
-                          ? 'rgba(0, 245, 212, 0.06)'
-                          : 'rgba(255, 0, 229, 0.06)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 1.5,
-                        mb: 3,
-                      }}
-                    >
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                          <ScienceRoundedIcon color={lesson.labTool.blockMission ? 'primary' : 'secondary'} />
-                          <Typography variant="subtitle1" fontWeight={800}>
-                            {lesson.labTool.blockMission
-                              ? lesson.labTool.blockMission.title
-                              : 'Práctica de Laboratorio Recomendada'}
-                          </Typography>
-                        </Box>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                          {currentPracticeCompletion?.completed && (
-                            <Chip
-                              size="small"
-                              color="success"
-                              icon={<CheckCircleRoundedIcon />}
-                              label="Práctica Completada Correctamente"
-                              sx={{ fontWeight: 800 }}
-                            />
-                          )}
-                          {lesson.labTool.blockMission && (
-                            <Chip
-                              size="small"
-                              color="primary"
-                              label="Verificador Automático ERC + Bloques"
-                              sx={{ fontWeight: 700 }}
-                            />
-                          )}
-                        </Box>
-                      </Box>
+                  {(() => {
+                    const step1Summary = currentStep1Session
+                      ? computeStep1EvaluationSummary(currentStep1Session, conceptCards, evalConfig)
+                      : null;
+                    const workshopAccess = canOpenVirtualWorkshop({
+                      step1Completed: Boolean(currentStep1Session?.completed),
+                      step1Passed: Boolean(step1Summary?.passed),
+                      lessonCompleted: isLessonApproved(lesson.id),
+                      practiceCompleted: Boolean(currentPracticeCompletion?.completed),
+                    });
+                    const merlinGuide = buildVirtualWorkshopMerlinGuide({
+                      courseId: course.id,
+                      courseTitle: course.title,
+                      courseLevel: course.level,
+                      lessonId: lesson.id,
+                      lessonTitle: lesson.title,
+                      lessonSummary: lesson.summary,
+                    });
+                    const handleOpenVirtualWorkshop = () => {
+                      if (!workshopAccess.unlocked) return;
+                      startVirtualWorkshopGuide(
+                        {
+                          lessonKey: merlinGuide.lessonKey,
+                          context: merlinGuide.context,
+                        },
+                        merlinGuide.initialPrompt,
+                      );
+                      navigate(
+                        `/simulator?lessonId=${encodeURIComponent(lesson.id)}&courseId=${encodeURIComponent(course.id)}&mode=practice`,
+                      );
+                    };
 
-                      <Typography variant="body2" color="text.secondary">
-                        {lesson.labTool.instructions}
-                      </Typography>
+                    const showLegacyLabToolCard = Boolean(
+                      lesson.labTool &&
+                        (lesson.labTool.blockMission ||
+                          lesson.labTool.type === 'external' ||
+                          (lesson.labTool.url !== '/schematics' && lesson.labTool.url !== '/simulator')),
+                    );
 
-                      {lesson.labTool.blockMission && (
-                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                          <Typography variant="caption" color="text.secondary">
-                            <strong>Diagrama de conexión sugerido:</strong>{' '}
-                            {lesson.labTool.blockMission.wiringGuide}
-                          </Typography>
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-                            {lesson.labTool.blockMission.requiredBlockGroups.map((g) => (
-                              <Chip
-                                key={g.label}
-                                size="small"
-                                variant="outlined"
-                                label={`Requisito: ${g.label}`}
-                                sx={{ fontWeight: 600, fontSize: '0.72rem' }}
-                              />
-                            ))}
-                            {lesson.labTool.blockMission.requireZeroErcErrors && (
-                              <Chip
-                                size="small"
-                                color="success"
-                                variant="outlined"
-                                label="0 Errores Eléctricos (ERC)"
-                                sx={{ fontWeight: 700, fontSize: '0.72rem' }}
-                              />
+                    return (
+                      <>
+                        {showLegacyLabToolCard && lesson.labTool && (
+                          <Paper
+                            variant="outlined"
+                            sx={{
+                              p: 2.5,
+                              borderRadius: 3,
+                              borderColor: lesson.labTool.blockMission ? '#00F5D4' : '#FF00E5',
+                              background: lesson.labTool.blockMission
+                                ? 'rgba(0, 245, 212, 0.06)'
+                                : 'rgba(255, 0, 229, 0.06)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 1.5,
+                              mb: 3,
+                            }}
+                          >
+                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                <ScienceRoundedIcon color={lesson.labTool.blockMission ? 'primary' : 'secondary'} />
+                                <Typography variant="subtitle1" fontWeight={800}>
+                                  {lesson.labTool.blockMission
+                                    ? lesson.labTool.blockMission.title
+                                    : 'Práctica de Laboratorio Recomendada'}
+                                </Typography>
+                              </Box>
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                {currentPracticeCompletion?.completed && (
+                                  <Chip
+                                    size="small"
+                                    color="success"
+                                    icon={<CheckCircleRoundedIcon />}
+                                    label="Práctica Completada Correctamente"
+                                    sx={{ fontWeight: 800 }}
+                                  />
+                                )}
+                                {lesson.labTool.blockMission && (
+                                  <Chip
+                                    size="small"
+                                    color="primary"
+                                    label="Verificador Automático ERC + Bloques"
+                                    sx={{ fontWeight: 700 }}
+                                  />
+                                )}
+                              </Box>
+                            </Box>
+
+                            <Typography variant="body2" color="text.secondary">
+                              {lesson.labTool.instructions}
+                            </Typography>
+
+                            {lesson.labTool.blockMission && (
+                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                <Typography variant="caption" color="text.secondary">
+                                  <strong>Diagrama de conexión sugerido:</strong>{' '}
+                                  {lesson.labTool.blockMission.wiringGuide}
+                                </Typography>
+                                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                                  {lesson.labTool.blockMission.requiredBlockGroups.map((g) => (
+                                    <Chip
+                                      key={g.label}
+                                      size="small"
+                                      variant="outlined"
+                                      label={`Requisito: ${g.label}`}
+                                      sx={{ fontWeight: 600, fontSize: '0.72rem' }}
+                                    />
+                                  ))}
+                                  {lesson.labTool.blockMission.requireZeroErcErrors && (
+                                    <Chip
+                                      size="small"
+                                      color="success"
+                                      variant="outlined"
+                                      label="0 Errores Eléctricos (ERC)"
+                                      sx={{ fontWeight: 700, fontSize: '0.72rem' }}
+                                    />
+                                  )}
+                                </Box>
+                              </Box>
                             )}
-                          </Box>
-                        </Box>
-                      )}
 
-                      {lesson.labTool.type === 'external' ? (
-                        <Button
-                          variant="outlined"
-                          color="secondary"
-                          endIcon={<OpenInNewRoundedIcon />}
-                          href={lesson.labTool.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          sx={{ alignSelf: 'flex-start' }}
-                        >
-                          {lesson.labTool.name}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant={lesson.labTool.blockMission || currentPracticeCompletion?.completed ? 'contained' : 'outlined'}
-                          color={currentPracticeCompletion?.completed ? 'success' : 'primary'}
-                          onClick={() => {
-                            const rawUrl = lesson.labTool!.url;
-                            if (rawUrl === '/schematics' || rawUrl === '/simulator') {
-                              navigate(
-                                `/simulator?lessonId=${encodeURIComponent(lesson.id)}&courseId=${encodeURIComponent(course.id)}&mode=practice`,
-                              );
-                            } else {
-                              navigate(rawUrl);
-                            }
-                          }}
-                          sx={{ alignSelf: 'flex-start', fontWeight: 800 }}
-                        >
-                          {currentPracticeCompletion?.completed
-                            ? `✅ Revisar Práctica · ${lesson.labTool.name}`
-                            : lesson.labTool.name}
-                        </Button>
-                      )}
-                    </Paper>
+                            {lesson.labTool.type === 'external' ? (
+                              <Button
+                                variant="outlined"
+                                color="secondary"
+                                endIcon={<OpenInNewRoundedIcon />}
+                                href={lesson.labTool.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                sx={{ alignSelf: 'flex-start' }}
+                              >
+                                {lesson.labTool.name}
+                              </Button>
+                            ) : lesson.labTool.url === '/schematics' || lesson.labTool.url === '/simulator' ? (
+                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, alignItems: 'flex-start' }}>
+                                {!workshopAccess.unlocked && workshopAccess.missingRequirements.length > 0 && (
+                                  <Typography variant="caption" sx={{ color: '#f87171', fontWeight: 700 }}>
+                                    🔒 {workshopAccess.missingRequirements.join(' ')}
+                                  </Typography>
+                                )}
+                                <Tooltip
+                                  title={
+                                    workshopAccess.unlocked
+                                      ? ''
+                                      : workshopAccess.missingRequirements.join(' ') ||
+                                        'Completa y aprueba todas las fichas del Paso 1 para desbloquear.'
+                                  }
+                                  arrow
+                                >
+                                  <span>
+                                    <Button
+                                      variant="contained"
+                                      color={currentPracticeCompletion?.completed ? 'success' : 'primary'}
+                                      disabled={!workshopAccess.unlocked}
+                                      startIcon={
+                                        workshopAccess.unlocked ? <RocketLaunchRoundedIcon /> : <LockRoundedIcon />
+                                      }
+                                      onClick={handleOpenVirtualWorkshop}
+                                      sx={{ fontWeight: 800 }}
+                                    >
+                                      {currentPracticeCompletion?.completed
+                                        ? `✅ Revisar Práctica · ${formatVirtualWorkshopLabel(lesson.labTool.name)}`
+                                        : formatVirtualWorkshopLabel(lesson.labTool.name)}
+                                    </Button>
+                                  </span>
+                                </Tooltip>
+                              </Box>
+                            ) : (
+                              <Button
+                                variant={lesson.labTool.blockMission || currentPracticeCompletion?.completed ? 'contained' : 'outlined'}
+                                color={currentPracticeCompletion?.completed ? 'success' : 'primary'}
+                                onClick={() => navigate(lesson.labTool!.url)}
+                                sx={{ alignSelf: 'flex-start', fontWeight: 800 }}
+                              >
+                                {currentPracticeCompletion?.completed
+                                  ? `✅ Revisar Práctica · ${formatVirtualWorkshopLabel(lesson.labTool.name)}`
+                                  : formatVirtualWorkshopLabel(lesson.labTool.name)}
+                              </Button>
+                            )}
+                          </Paper>
+                        )}
+                      </>
+                    );
+                  })()}
+
+                  {shouldShowAiFirmwarePracticeCard(course.level, lesson.title, lesson.summary) && (
+                    <AiFirmwarePracticeCard
+                      lessonTitle={lesson.title}
+                      courseTitle={course.title}
+                      defaultExpanded={lessonRequiresIde}
+                      onSendChallengeToMagia={(prompt) => sendExternalPrompt(prompt)}
+                    />
                   )}
 
-                  <AiFirmwarePracticeCard
-                    lessonTitle={lesson.title}
-                    courseTitle={course.title}
-                    defaultExpanded={lessonRequiresIde}
-                    onSendChallengeToMagia={(prompt) => sendExternalPrompt(prompt)}
-                  />
-
-                  <Box sx={{ display: 'flex', justifyContent: lessonRequiresIde ? 'space-between' : 'flex-end', flexWrap: 'wrap', gap: 1.5 }}>
-                    {lessonRequiresIde && (
-                      <Button
-                        variant="outlined"
-                        color="success"
-                        startIcon={<RocketLaunchRoundedIcon />}
-                        disabled={openingIde}
-                        onClick={handleOpenInIde}
-                      >
-                        {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
-                      </Button>
+                  <Box sx={{ display: 'flex', justifyContent: isMcuLesson ? 'space-between' : 'flex-end', flexWrap: 'wrap', gap: 1.5 }}>
+                    {isMcuLesson && (
+                      <Tooltip title={navGates.canClickBlocksIde ? '' : navGates.blocksIdeReason} arrow>
+                        <span>
+                          <Button
+                            variant="outlined"
+                            color="success"
+                            startIcon={navGates.canClickBlocksIde ? <RocketLaunchRoundedIcon /> : <LockRoundedIcon />}
+                            disabled={!navGates.canClickBlocksIde || openingIde}
+                            onClick={handleOpenInIde}
+                          >
+                            {openingIde ? 'Preparando IDE...' : tierMeta.ideButtonLabel}
+                          </Button>
+                        </span>
+                      </Tooltip>
                     )}
-                    {hasInteractiveLab ? (
-                      <Button
-                        variant="contained"
-                        color="primary"
-                        size="large"
-                        endIcon={<ArrowForwardRoundedIcon />}
-                        onClick={() => setActiveTab('lab')}
-                      >
-                        Ir al Paso 2 · Probando en el Lab
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="contained"
-                        color="primary"
-                        size="large"
-                        endIcon={<ArrowForwardRoundedIcon />}
-                        onClick={() => setActiveTab('quiz')}
-                      >
-                        Ir al Paso 3 · Haciendo y Reto
-                      </Button>
+                    {!hasInteractiveLab && (
+                      <Tooltip title={navGates.canAccessStep3Tab ? '' : navGates.step3TabReason} arrow>
+                        <span>
+                          <Button
+                            variant="contained"
+                            color="primary"
+                            size="large"
+                            disabled={!navGates.canAccessStep3Tab}
+                            startIcon={!navGates.canAccessStep3Tab ? <LockRoundedIcon /> : undefined}
+                            endIcon={navGates.canAccessStep3Tab ? <ArrowForwardRoundedIcon /> : undefined}
+                            onClick={() => setActiveTab('quiz')}
+                          >
+                            Ir al Paso 3 · Haciendo y Reto
+                          </Button>
+                        </span>
+                      </Tooltip>
                     )}
                   </Box>
                 </Paper>
@@ -1440,7 +1880,7 @@ export const LessonPlayerPage: React.FC = () => {
                         endIcon={<ArrowForwardRoundedIcon />}
                         onClick={handleNextQuestion}
                       >
-                        {qIndex + 1 < lesson.questions.length ? 'Siguiente Pregunta' : 'Completar Lección'}
+                        {qIndex + 1 < lesson.questions.length ? 'Siguiente Pregunta' : 'Finalizar Reto'}
                       </Button>
                     )}
                     </Box>
@@ -1594,6 +2034,30 @@ export const LessonPlayerPage: React.FC = () => {
           }}
         />
       )}
+
+      {isAdmin && (
+        <AdminEvaluationConfigModal
+          open={adminEvalConfigOpen}
+          config={evalConfig}
+          currentLessonKey={lessonKey}
+          currentLessonTitle={lesson?.title}
+          currentLessonVideoSource={practiceVideoSource}
+          onClose={() => setAdminEvalConfigOpen(false)}
+          onSave={(next) => {
+            const saved = saveAdminEvaluationConfig(next);
+            setEvalConfig(saved);
+            setAdminEvalConfigOpen(false);
+            setSnackbar('✅ Configuración de evaluación guardada correctamente.');
+          }}
+          onResetDefaults={() => {
+            const defaults = resetAdminEvaluationConfig();
+            setEvalConfig(defaults);
+            setSnackbar('🔄 Configuración de evaluación restaurada a valores por defecto.');
+          }}
+        />
+      )}
+
+      <MagicCelebrationOverlay event={celebration} onDone={() => setCelebration(null)} />
 
       <Snackbar open={Boolean(snackbar)} autoHideDuration={3500} onClose={() => setSnackbar('')} message={snackbar} />
     </Box>

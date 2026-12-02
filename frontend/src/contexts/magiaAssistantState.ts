@@ -9,6 +9,7 @@ export interface MagiaAssistantState {
   isOpen: boolean;
   isExpanded: boolean;
   lessonRegistration: ActiveLessonRegistration | null;
+  workshopGuide: ActiveLessonRegistration | null;
   externalPrompt: { id: number; prompt: string } | null;
 }
 
@@ -20,12 +21,15 @@ export type MagiaAssistantAction =
   | { type: 'SET_OPEN'; value: boolean }
   | { type: 'SET_EXPANDED'; value: boolean }
   | { type: 'SET_LESSON_CONTEXT'; payload: ActiveLessonRegistration | null }
+  | { type: 'START_WORKSHOP_GUIDE'; registration: ActiveLessonRegistration; initialPrompt?: string; id: number }
+  | { type: 'CLEAR_WORKSHOP_GUIDE' }
   | { type: 'SEND_EXTERNAL_PROMPT'; id: number; prompt: string };
 
 export const INITIAL_MAGIA_ASSISTANT_STATE: MagiaAssistantState = {
   isOpen: false,
   isExpanded: false,
   lessonRegistration: null,
+  workshopGuide: null,
   externalPrompt: null,
 };
 
@@ -48,6 +52,17 @@ export function magiaAssistantReducer(
       return { ...state, isExpanded: action.value };
     case 'SET_LESSON_CONTEXT':
       return { ...state, lessonRegistration: action.payload };
+    case 'START_WORKSHOP_GUIDE':
+      return {
+        ...state,
+        isOpen: true,
+        workshopGuide: action.registration,
+        externalPrompt: action.initialPrompt
+          ? { id: action.id, prompt: action.initialPrompt }
+          : state.externalPrompt,
+      };
+    case 'CLEAR_WORKSHOP_GUIDE':
+      return { ...state, workshopGuide: null };
     case 'SEND_EXTERNAL_PROMPT':
       return {
         ...state,
@@ -169,6 +184,12 @@ export function resolveRouteMagiaContext(pathname: string): ActiveLessonRegistra
 export function resolveEffectiveMagiaRegistration(
   lessonRegistration: ActiveLessonRegistration | null,
   pathname: string,
+  workshopGuide: ActiveLessonRegistration | null = null,
 ): ActiveLessonRegistration {
-  return lessonRegistration || resolveRouteMagiaContext(pathname);
+  if (lessonRegistration) return lessonRegistration;
+  const clean = (pathname || '/').toLowerCase();
+  if (workshopGuide && (clean.startsWith('/simulator') || clean.startsWith('/schematics'))) {
+    return workshopGuide;
+  }
+  return resolveRouteMagiaContext(pathname);
 }

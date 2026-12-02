@@ -108,6 +108,12 @@ import { PcbEditorWorkspace } from '../components/pcb/PcbEditorWorkspace';
 import { syncSchematicToPcbState } from '../lib/pcb/pcbEngine';
 import { createDefaultPcbDocumentState, parsePcbDocumentState } from '../lib/pcb/pcbTypes';
 import type { PcbDocumentState } from '../lib/pcb/pcbTypes';
+import { PerfboardEditor } from '../components/perfboard/PerfboardEditor';
+import {
+  createDefaultPerfboardState,
+  importPerfboardFromSchematic,
+} from '../lib/perfboard/perfboardEngine';
+import type { PerfboardDocumentState } from '../lib/perfboard/perfboardEngine';
 import {
   KICAD_CLASSIC_PALETTE,
   KICAD_DARK_PALETTE,
@@ -3377,9 +3383,10 @@ export const SimulatorPage: React.FC = () => {
   const [kicadModalOpen, setKicadModalOpen] = useState<boolean>(false);
   const [kicadModalZ, setKicadModalZ] = useState<number>(1420);
 
-  // Conmutador unificado del lienzo principal: Simulador <-> Esquemático KiCad <-> Diseño PCB
-  const [canvasViewMode, setCanvasViewMode] = useState<'simulator' | 'kicad' | 'pcb'>('simulator');
+  // Conmutador unificado del lienzo principal: Simulador <-> Esquemático KiCad <-> Diseño PCB <-> Placa Perforada
+  const [canvasViewMode, setCanvasViewMode] = useState<'simulator' | 'kicad' | 'pcb' | 'perfboard'>('simulator');
   const [pcbState, setPcbState] = useState<PcbDocumentState>(() => createDefaultPcbDocumentState());
+  const [perfboardState, setPerfboardState] = useState<PerfboardDocumentState>(() => createDefaultPerfboardState());
   // Tema unificado para AMBOS lienzos (Simulador y Esquemático KiCad): 'dark' (PCB oscuro) | 'light' (laboratorio claro)
   const [canvasTheme, setCanvasTheme] = useState<'dark' | 'light'>('dark');
   const isCanvasLight = canvasTheme === 'light';
@@ -3938,7 +3945,12 @@ export const SimulatorPage: React.FC = () => {
   );
   // La Consola Serial SOLO se muestra en vista Simulador y si existe al menos un MCU en el tablero
   const showRightSerialColumn = useMemo(
-    () => shouldShowSerialConsole(canvasViewMode, components, catalogMap),
+    () =>
+      shouldShowSerialConsole(
+        canvasViewMode === 'perfboard' ? 'pcb' : canvasViewMode,
+        components,
+        catalogMap,
+      ),
     [canvasViewMode, components, catalogMap],
   );
   const activeUartPort = useMemo(
@@ -6342,7 +6354,9 @@ export const SimulatorPage: React.FC = () => {
               >
                 {/* MENÚ INDUSTRIAL EDA DE 4 FILAS PEGADO AL BORDE SUPERIOR DEL LIENZO */}
                 {(() => {
-                  const toolbarConfig = resolveCanvasToolbarConfig(canvasViewMode);
+                  const toolbarConfig = resolveCanvasToolbarConfig(
+                    canvasViewMode === 'perfboard' ? 'pcb' : canvasViewMode,
+                  );
                   const edaBtnSx = {
                     minWidth: 0,
                     px: 0.9,
@@ -6487,7 +6501,7 @@ export const SimulatorPage: React.FC = () => {
                           size="small"
                           exclusive
                           value={canvasViewMode}
-                          onChange={(_, val: 'simulator' | 'kicad' | 'pcb' | null) => {
+                          onChange={(_, val: 'simulator' | 'kicad' | 'pcb' | 'perfboard' | null) => {
                             if (!val) return;
                             setCanvasViewMode(val);
                             setWiringStart(null);
@@ -6512,6 +6526,18 @@ export const SimulatorPage: React.FC = () => {
                                   wiresRef.current,
                                   catalogMap,
                                 ),
+                              );
+                            } else if (val === 'perfboard') {
+                              setPerfboardState((prev) =>
+                                prev.components.length === 0 && componentsRef.current.length > 0
+                                  ? importPerfboardFromSchematic({
+                                      components: componentsRef.current,
+                                      wires: wiresRef.current,
+                                      catalogMap,
+                                      boardId: prev.boardId,
+                                      existingState: prev,
+                                    })
+                                  : prev,
                               );
                             }
                           }}
@@ -6546,6 +6572,10 @@ export const SimulatorPage: React.FC = () => {
                           <ToggleButton value="pcb">
                             <DeveloperBoardRoundedIcon sx={{ fontSize: 15, mr: 0.35 }} />
                             Diseño PCB
+                          </ToggleButton>
+                          <ToggleButton value="perfboard">
+                            <GridOnRoundedIcon sx={{ fontSize: 15, mr: 0.35 }} />
+                            Placa Perforada
                           </ToggleButton>
                         </ToggleButtonGroup>
 
@@ -6598,7 +6628,7 @@ export const SimulatorPage: React.FC = () => {
                       </Box>
 
                       {/* FILA 3: NAVEGACIÓN, PANELES LATERALES Y EJECUCIÓN CONTEXTUAL (Simular/Reset SOLO en Simulador; herramientas KiCad en Simulador/KiCad) */}
-                      {canvasViewMode !== 'pcb' && (
+                      {canvasViewMode !== 'pcb' && canvasViewMode !== 'perfboard' && (
                       <Box sx={{ ...rowSx, justifyContent: 'space-between' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.65 }}>
                           <Box sx={rowTagSx}>Control</Box>
@@ -6810,7 +6840,7 @@ export const SimulatorPage: React.FC = () => {
                       )}
 
                       {/* FILA 4 (PEGADA DIRECTAMENTE AL LIENZO): Color cables (Simulador y KiCad) -> # Rejilla (Snap) -> Quitar + Selección */}
-                      {canvasViewMode !== 'pcb' && (
+                      {canvasViewMode !== 'pcb' && canvasViewMode !== 'perfboard' && (
                       <Box
                         sx={{
                           ...rowSx,
@@ -7052,7 +7082,7 @@ export const SimulatorPage: React.FC = () => {
                   </Box>
                 )}
 
-                {/* LIENZO UNIFICADO: SIMULADOR <-> ESQUEMÁTICO KICAD <-> DISEÑO PCB */}
+                {/* LIENZO UNIFICADO: SIMULADOR <-> ESQUEMÁTICO KICAD <-> DISEÑO PCB <-> PLACA PERFORADA */}
                 {canvasViewMode === 'pcb' ? (
                   <PcbEditorWorkspace
                     components={components}
@@ -7063,6 +7093,17 @@ export const SimulatorPage: React.FC = () => {
                     onSavePcbToCloud={() => {
                       void handleSaveCircuit();
                     }}
+                    projectName={kicadTitleBlock.title || kicadProjectName}
+                    isCanvasLight={isCanvasLight}
+                    onNotify={(msg) => setToastMsg(msg)}
+                  />
+                ) : canvasViewMode === 'perfboard' ? (
+                  <PerfboardEditor
+                    components={components}
+                    wires={wires}
+                    catalogMap={catalogMap}
+                    perfboardState={perfboardState}
+                    onChangePerfboardState={setPerfboardState}
                     projectName={kicadTitleBlock.title || kicadProjectName}
                     isCanvasLight={isCanvasLight}
                     onNotify={(msg) => setToastMsg(msg)}
@@ -8028,7 +8069,7 @@ export const SimulatorPage: React.FC = () => {
                 )}
 
                 {/* Barra inferior rápida de Instrumentos Virtuales colocados (solo en Simulador / KiCad) */}
-                {canvasViewMode !== 'pcb' && (
+                {canvasViewMode !== 'pcb' && canvasViewMode !== 'perfboard' && (
                 <Box
                   sx={{
                     px: 1.25,

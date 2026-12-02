@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import {
   buildPcb3DSceneDescriptor,
   compute3DCameraPose,
+  pcb2DTo3DCentered,
 } from '../../lib/pcb/pcb3DGeometry';
 import {
   buildHighResEsp32Model3D,
@@ -34,13 +35,26 @@ import type {
   PcbSolderMaskColor,
   PcbSurfaceFinish,
 } from '../../lib/pcb/pcbTypes';
+import {
+  PERFBOARD_PITCH_MM,
+  getColNumberLabel,
+  getPerfboardSpecById,
+  getRowLabel,
+  gridToMm,
+  type PerfboardBoardSpec,
+} from '../../lib/perfboard/perfboardCatalog';
+import {
+  getPinCoordinates,
+  type PerfboardDocumentState,
+} from '../../lib/perfboard/perfboardEngine';
 
 interface Pcb3DViewerModalProps {
   open: boolean;
   onClose: () => void;
   pcbState: PcbDocumentState;
-  onChangeBoardAppearance: (patch: { solderMask?: PcbSolderMaskColor; finish?: PcbSurfaceFinish }) => void;
+  onChangeBoardAppearance?: (patch: { solderMask?: PcbSolderMaskColor; finish?: PcbSurfaceFinish }) => void;
   onNotify?: (msg: string) => void;
+  perfboardData?: PerfboardDocumentState;
 }
 
 const MASK_OPTIONS: Array<{ id: PcbSolderMaskColor; label: string; swatch: string }> = [
@@ -205,11 +219,297 @@ function paintPcbFaceTexture(params: {
   return canvas;
 }
 
+function paintPerfboardFaceTexture(params: {
+  spec: PerfboardBoardSpec;
+  face: 'top' | 'bottom';
+  pxPerMm: number;
+}): HTMLCanvasElement {
+  const { spec, face, pxPerMm } = params;
+  const { widthMm, heightMm, cols, rows, material, hasEdgeSilkscreen } = spec;
+  const cw = Math.max(256, Math.round(widthMm * pxPerMm));
+  const ch = Math.max(256, Math.round(heightMm * pxPerMm));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const isTop = face === 'top';
+  const isFr4 = material === 'fr4_green';
+
+  // Compensación de espejo UV en Y para la cara inferior de BoxGeometry
+  ctx.save();
+  if (!isTop) {
+    ctx.translate(0, ch);
+    ctx.scale(1, -1);
+  }
+
+  // Sustrato base según material y cara
+  const baseColor = isFr4
+    ? '#166534'
+    : isTop
+      ? '#B47B44'
+      : '#854D27';
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, cw, ch);
+
+  // Marco sutil de borde de placa
+  ctx.strokeStyle = isFr4 ? 'rgba(255, 255, 255, 0.14)' : 'rgba(59, 35, 19, 0.35)';
+  ctx.lineWidth = Math.max(1, 0.25 * pxPerMm);
+  const insetPx = 0.35 * pxPerMm;
+  ctx.strokeRect(insetPx, insetPx, cw - insetPx * 2, ch - insetPx * 2);
+
+  const drawPads = isFr4 || !isTop;
+  const padRadiusPx = (isFr4 ? 0.92 : 0.94) * pxPerMm;
+  const padInnerRadiusPx = 0.72 * pxPerMm;
+  const holeRadiusPx = (drawPads ? 0.48 : 0.5) * pxPerMm;
+  const padOuterColor = isFr4 ? '#D4AF37' : '#C27038';
+  const padInnerColor = isFr4 ? '#EAB308' : '#D98A4E';
+  const holeColor = isFr4 ? '#05090D' : '#1C1917';
+
+  // Rejilla completa cols × rows (paso 2.54 mm)
+  for (let row = 0; row < rows; row += 1) {
+    const yMm = spec.marginYMm + row * PERFBOARD_PITCH_MM;
+    const py = yMm * pxPerMm;
+    for (let col = 0; col < cols; col += 1) {
+      const xMm = spec.marginXMm + col * PERFBOARD_PITCH_MM;
+      const px = xMm * pxPerMm;
+
+      if (drawPads) {
+        ctx.fillStyle = padOuterColor;
+        ctx.beginPath();
+        ctx.arc(px, py, padRadiusPx, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = padInnerColor;
+        ctx.beginPath();
+        ctx.arc(px, py, padInnerRadiusPx, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Baquelita cara superior: sin islas de cobre, solo bisel fenolico sutil
+        ctx.fillStyle = '#9A6433';
+        ctx.beginPath();
+        ctx.arc(px, py, holeRadiusPx + 0.14 * pxPerMm, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Agujero perforado central
+      ctx.fillStyle = holeColor;
+      ctx.beginPath();
+      ctx.arc(px, py, holeRadiusPx, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Serigrafía blanca de coordenadas A..Z y 1..N en bordes (FR-4 o placas con hasEdgeSilkscreen)
+  if (hasEdgeSilkscreen && (isFr4 || !isTop)) {
+    const minMarginMm = Math.min(spec.marginXMm, spec.marginYMm);
+    const fontPx = Math.max(7, Math.min(Math.round(1.3 * pxPerMm), Math.round(minMarginMm * 0.55 * pxPerMm)));
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = `bold ${fontPx}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const drawLabel = (text: string, lx: number, ly: number) => {
+      if (isTop) {
+        ctx.fillText(text, lx, ly);
+      } else {
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.scale(1, -1);
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+    };
+
+    const topEdgeY = Math.max(fontPx * 0.6, spec.marginYMm * 0.44 * pxPerMm);
+    const botEdgeY = Math.min(ch - fontPx * 0.6, (heightMm - spec.marginYMm * 0.44) * pxPerMm);
+    const leftEdgeX = Math.max(fontPx * 0.65, spec.marginXMm * 0.44 * pxPerMm);
+    const rightEdgeX = Math.min(cw - fontPx * 0.65, (widthMm - spec.marginXMm * 0.44) * pxPerMm);
+
+    for (let col = 0; col < cols; col += 1) {
+      const label = getColNumberLabel(col);
+      const lx = (spec.marginXMm + col * PERFBOARD_PITCH_MM) * pxPerMm;
+      drawLabel(label, lx, topEdgeY);
+      drawLabel(label, lx, botEdgeY);
+    }
+
+    for (let row = 0; row < rows; row += 1) {
+      const label = getRowLabel(row);
+      const ly = (spec.marginYMm + row * PERFBOARD_PITCH_MM) * pxPerMm;
+      drawLabel(label, leftEdgeX, ly);
+      drawLabel(label, rightEdgeX, ly);
+    }
+  }
+
+  ctx.restore();
+  return canvas;
+}
+
+interface PerfboardBottom3DBuildResult {
+  group: THREE.Group;
+  geometries: THREE.BufferGeometry[];
+  materials: THREE.Material[];
+}
+
+function buildPerfboardBottom3DGroup(
+  perfboardData: PerfboardDocumentState,
+  spec: PerfboardBoardSpec,
+  boardThickMm: number,
+): PerfboardBottom3DBuildResult {
+  const group = new THREE.Group();
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+
+  const botY = -boardThickMm / 2;
+
+  // 1. Recopilar todos los pads con soldadura (pines de componentes + extremos de cables) sin duplicados
+  const solderPoints = new Map<string, { x: number; z: number }>();
+  const registerGridPoint = (col: number, row: number) => {
+    const key = `${col},${row}`;
+    if (solderPoints.has(key)) return;
+    const { xMm, yMm } = gridToMm(col, row, spec);
+    const pos3D = pcb2DTo3DCentered(xMm, yMm, spec.widthMm, spec.heightMm);
+    solderPoints.set(key, pos3D);
+  };
+
+  for (const comp of perfboardData.components) {
+    const pins = getPinCoordinates(comp, 'top', spec.cols, spec);
+    for (const pin of pins) {
+      registerGridPoint(pin.topCol, pin.topRow);
+    }
+  }
+  for (const wire of perfboardData.wires) {
+    registerGridPoint(wire.fromCol, wire.fromRow);
+    registerGridPoint(wire.toCol, wire.toRow);
+  }
+
+  // Conos/gotas de soldadura instanciados (1 draw call para todas las juntas)
+  if (solderPoints.size > 0) {
+    const coneGeo = new THREE.ConeGeometry(0.82, 0.95, 12);
+    const solderMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.85,
+      roughness: 0.25,
+    });
+    geometries.push(coneGeo);
+    materials.push(solderMat);
+
+    const instancedSolder = new THREE.InstancedMesh(coneGeo, solderMat, solderPoints.size);
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+    for (const pt of solderPoints.values()) {
+      dummy.position.set(pt.x, botY - 0.44, pt.z);
+      dummy.rotation.set(Math.PI, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      instancedSolder.setMatrixAt(idx, dummy.matrix);
+      idx += 1;
+    }
+    instancedSolder.instanceMatrix.needsUpdate = true;
+    group.add(instancedSolder);
+  }
+
+  // 2. Puentes de estaño (solder_bridge) instanciados pegados a la cara inferior
+  const bridgeSegments: Array<{ p1: THREE.Vector3; p2: THREE.Vector3; len: number }> = [];
+  const bridgeY = botY - 0.35;
+  for (const wire of perfboardData.wires) {
+    if (wire.type !== 'solder_bridge') continue;
+    const fromMm = gridToMm(wire.fromCol, wire.fromRow, spec);
+    const toMm = gridToMm(wire.toCol, wire.toRow, spec);
+    const from3D = pcb2DTo3DCentered(fromMm.xMm, fromMm.yMm, spec.widthMm, spec.heightMm);
+    const to3D = pcb2DTo3DCentered(toMm.xMm, toMm.yMm, spec.widthMm, spec.heightMm);
+    const p1 = new THREE.Vector3(from3D.x, bridgeY, from3D.z);
+    const p2 = new THREE.Vector3(to3D.x, bridgeY, to3D.z);
+    const len = p1.distanceTo(p2);
+    if (len >= 0.05) {
+      bridgeSegments.push({ p1, p2, len });
+    }
+  }
+
+  if (bridgeSegments.length > 0) {
+    const bridgeGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 10);
+    const bridgeMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.9,
+      roughness: 0.2,
+    });
+    geometries.push(bridgeGeo);
+    materials.push(bridgeMat);
+
+    const instancedBridges = new THREE.InstancedMesh(bridgeGeo, bridgeMat, bridgeSegments.length);
+    const upAxis = new THREE.Vector3(0, 1, 0);
+    const dir = new THREE.Vector3();
+    const mid = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const mat4 = new THREE.Matrix4();
+
+    bridgeSegments.forEach((seg, idx) => {
+      dir.subVectors(seg.p2, seg.p1).normalize();
+      mid.addVectors(seg.p1, seg.p2).multiplyScalar(0.5);
+      quat.setFromUnitVectors(upAxis, dir);
+      scale.set(1, seg.len, 1);
+      mat4.compose(mid, quat, scale);
+      instancedBridges.setMatrixAt(idx, mat4);
+    });
+    instancedBridges.instanceMatrix.needsUpdate = true;
+    group.add(instancedBridges);
+  }
+
+  // 3. Alambres de bobina esmaltados (enamel_wire) con ligero arco 3D (1.15-1.75 mm bajo la placa)
+  const enamelWires = perfboardData.wires.filter((w) => w.type === 'enamel_wire');
+  if (enamelWires.length > 0) {
+    const enamelMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      emissive: 0x451a03,
+      emissiveIntensity: 0.14,
+      metalness: 0.85,
+      roughness: 0.28,
+    });
+    materials.push(enamelMat);
+
+    enamelWires.forEach((wire, wireIdx) => {
+      const fromMm = gridToMm(wire.fromCol, wire.fromRow, spec);
+      const toMm = gridToMm(wire.toCol, wire.toRow, spec);
+      const from3D = pcb2DTo3DCentered(fromMm.xMm, fromMm.yMm, spec.widthMm, spec.heightMm);
+      const to3D = pcb2DTo3DCentered(toMm.xMm, toMm.yMm, spec.widthMm, spec.heightMm);
+      const distMm = Math.hypot(to3D.x - from3D.x, to3D.z - from3D.z);
+      if (distMm < 0.05) return;
+
+      const baseY = botY - 0.35;
+      const liftMm = 1.15 + (wireIdx % 4) * 0.2; // 1.15..1.75 mm para separar cruces aislados
+      const archY = botY - liftMm;
+      const midPeakY = archY - 0.12;
+
+      const lerpX = (t: number) => from3D.x + (to3D.x - from3D.x) * t;
+      const lerpZ = (t: number) => from3D.z + (to3D.z - from3D.z) * t;
+
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(from3D.x, baseY, from3D.z),
+        new THREE.Vector3(lerpX(0.16), archY, lerpZ(0.16)),
+        new THREE.Vector3(lerpX(0.5), midPeakY, lerpZ(0.5)),
+        new THREE.Vector3(lerpX(0.84), archY, lerpZ(0.84)),
+        new THREE.Vector3(to3D.x, baseY, to3D.z),
+      ]);
+
+      const tubularSegs = Math.max(14, Math.min(36, Math.round(distMm * 1.2)));
+      const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.22, 8, false);
+      geometries.push(tubeGeo);
+      const wireMesh = new THREE.Mesh(tubeGeo, enamelMat);
+      group.add(wireMesh);
+    });
+  }
+
+  return { group, geometries, materials };
+}
+
 function build3DComponentGroup(
   comp: ReturnType<typeof buildPcb3DSceneDescriptor>['components'][number],
   boardThickMm: number,
   finishHex: string,
   maxAnisotropy: number,
+  includeSolderCones = true,
 ): THREE.Group {
   const g = new THREE.Group();
   const topY = boardThickMm / 2;
@@ -433,14 +733,16 @@ function build3DComponentGroup(
   }
 
   // Pequeños conos de estaño (juntas de soldadura) en cara inferior
-  for (const pin of comp.pinsMm) {
-    const solderJoint = new THREE.Mesh(
-      new THREE.ConeGeometry(0.68, 0.9, 10),
-      pinMat,
-    );
-    solderJoint.rotation.x = Math.PI;
-    solderJoint.position.set(pin.xMm, botY - 0.3, pin.zMm);
-    g.add(solderJoint);
+  if (includeSolderCones) {
+    for (const pin of comp.pinsMm) {
+      const solderJoint = new THREE.Mesh(
+        new THREE.ConeGeometry(0.68, 0.9, 10),
+        pinMat,
+      );
+      solderJoint.rotation.x = Math.PI;
+      solderJoint.position.set(pin.xMm, botY - 0.3, pin.zMm);
+      g.add(solderJoint);
+    }
   }
 
   g.add(body);
@@ -453,6 +755,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
   pcbState,
   onChangeBoardAppearance,
   onNotify,
+  perfboardData,
 }) => {
   const [mountEl, setMountEl] = useState<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -473,9 +776,26 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
   }, [autoRotate]);
 
   const sceneDesc = useMemo(() => buildPcb3DSceneDescriptor(pcbState), [pcbState]);
+  const perfboardSpec = useMemo(
+    () => (perfboardData ? getPerfboardSpecById(perfboardData.boardId) : null),
+    [perfboardData],
+  );
+  const isPerfboardMode = Boolean(perfboardData && perfboardSpec);
+  const boardWidthMm = perfboardSpec ? perfboardSpec.widthMm : sceneDesc.boardWidthMm;
+  const boardHeightMm = perfboardSpec ? perfboardSpec.heightMm : sceneDesc.boardHeightMm;
+  const boardThicknessMm = perfboardSpec ? perfboardSpec.thicknessMm : sceneDesc.boardThicknessMm;
 
-  const applyCameraPreset = (preset: PcbCameraPreset) => {
-    const pose = compute3DCameraPose(preset, sceneDesc.boardWidthMm, sceneDesc.boardHeightMm);
+  const applyCameraPreset = (preset: PcbCameraPreset | 'front') => {
+    if (preset === 'front') {
+      const diag = Math.hypot(boardWidthMm, boardHeightMm);
+      cameraStateRef.current.theta = 0;
+      cameraStateRef.current.phi = Math.PI / 2 - 0.14;
+      cameraStateRef.current.radius = Math.max(70, diag * 1.15);
+      cameraStateRef.current.targetX = 0;
+      cameraStateRef.current.targetZ = 0;
+      return;
+    }
+    const pose = compute3DCameraPose(preset, boardWidthMm, boardHeightMm);
     cameraStateRef.current.theta = pose.thetaRad;
     cameraStateRef.current.phi = pose.phiRad;
     cameraStateRef.current.radius = pose.radiusMm;
@@ -486,7 +806,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
   useEffect(() => {
     if (!open) return;
     applyCameraPreset('iso');
-  }, [open, sceneDesc.boardWidthMm, sceneDesc.boardHeightMm]);
+  }, [open, boardWidthMm, boardHeightMm]);
 
   useEffect(() => {
     if (!open || !mountEl) return;
@@ -515,7 +835,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
       2000,
     );
 
-    // Iluminación de estudio PCB
+    // Iluminación de estudio PCB / Perfboard
     scene.add(new THREE.AmbientLight(0xffffff, 0.88));
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
     keyLight.position.set(70, 120, 80);
@@ -523,23 +843,37 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
     fillLight.position.set(-70, -90, -60);
     scene.add(keyLight, fillLight);
 
-    // Texturas de cara Top (F.Cu + Silk) y Bottom (B.Cu + Mask) con mayor nitidez
+    // Texturas de cara Top y Bottom (modo Perfboard o modo PCB tradicional)
     const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 4);
-    const topCanvas = paintPcbFaceTexture({ doc: pcbState, face: 'F.Cu', pxPerMm: 12 });
-    const botCanvas = paintPcbFaceTexture({ doc: pcbState, face: 'B.Cu', pxPerMm: 12 });
+    const topCanvas = perfboardSpec
+      ? paintPerfboardFaceTexture({ spec: perfboardSpec, face: 'top', pxPerMm: 12 })
+      : paintPcbFaceTexture({ doc: pcbState, face: 'F.Cu', pxPerMm: 12 });
+    const botCanvas = perfboardSpec
+      ? paintPerfboardFaceTexture({ spec: perfboardSpec, face: 'bottom', pxPerMm: 12 })
+      : paintPcbFaceTexture({ doc: pcbState, face: 'B.Cu', pxPerMm: 12 });
     const topTex = new THREE.CanvasTexture(topCanvas);
     const botTex = new THREE.CanvasTexture(botCanvas);
     topTex.anisotropy = maxAniso;
     botTex.anisotropy = maxAniso;
 
-    const fr4Mat = new THREE.MeshStandardMaterial({ color: 0xa39763, roughness: 0.75 });
-    const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.35, metalness: 0.1 });
+    const edgeColorHex = perfboardSpec
+      ? perfboardSpec.material === 'fr4_green'
+        ? 0xa39763
+        : 0x7c4a27
+      : 0xa39763;
+    const edgeMat = new THREE.MeshStandardMaterial({ color: edgeColorHex, roughness: 0.75 });
+    const topMat = new THREE.MeshStandardMaterial({
+      map: topTex,
+      roughness: perfboardSpec?.material === 'bakelite_brown' ? 0.58 : 0.35,
+      metalness: 0.1,
+    });
     const botMat = new THREE.MeshStandardMaterial({ map: botTex, roughness: 0.35, metalness: 0.1 });
 
     // Orden de caras BoxGeometry: +X, -X, +Y (Top), -Y (Bottom), +Z, -Z
+    const boardGeo = new THREE.BoxGeometry(boardWidthMm, boardThicknessMm, boardHeightMm);
     const boardMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(sceneDesc.boardWidthMm, sceneDesc.boardThicknessMm, sceneDesc.boardHeightMm),
-      [fr4Mat, fr4Mat, topMat, botMat, fr4Mat, fr4Mat],
+      boardGeo,
+      [edgeMat, edgeMat, topMat, botMat, edgeMat, edgeMat],
     );
     scene.add(boardMesh);
 
@@ -547,14 +881,33 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
     const compGroup = new THREE.Group();
     if (showComponents) {
       for (const comp of sceneDesc.components) {
-        compGroup.add(build3DComponentGroup(comp, sceneDesc.boardThicknessMm, sceneDesc.finishHex, maxAniso));
+        compGroup.add(
+          build3DComponentGroup(
+            comp,
+            boardThicknessMm,
+            sceneDesc.finishHex,
+            maxAniso,
+            !isPerfboardMode,
+          ),
+        );
       }
     }
     scene.add(compGroup);
 
+    // Cara inferior 3D exclusiva de Perfboard: gotas de soldadura instanciadas, puentes de estaño y alambres esmaltados
+    let perfboardBottomBuild: PerfboardBottom3DBuildResult | null = null;
+    if (perfboardData && perfboardSpec) {
+      perfboardBottomBuild = buildPerfboardBottom3DGroup(
+        perfboardData,
+        perfboardSpec,
+        boardThicknessMm,
+      );
+      scene.add(perfboardBottomBuild.group);
+    }
+
     // Rejilla sutil de referencia
     const gridHelper = new THREE.GridHelper(
-      Math.max(sceneDesc.boardWidthMm, sceneDesc.boardHeightMm) * 2.4,
+      Math.max(boardWidthMm, boardHeightMm) * 2.4,
       24,
       0x1e293b,
       0x0f172a,
@@ -667,12 +1020,75 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
       domEl.removeEventListener('pointerup', onPointerUp);
       domEl.removeEventListener('wheel', onWheel);
       domEl.removeEventListener('contextmenu', onContext);
-      topTex.dispose();
-      botTex.dispose();
+
+      // Liberación completa de recursos WebGL (geometrías, materiales y texturas)
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      const disposedTexs = new Set<THREE.Texture>();
+
+      const disposeMaterial = (mat: THREE.Material) => {
+        if (disposedMats.has(mat)) return;
+        disposedMats.add(mat);
+        const maybeMap = (mat as THREE.MeshStandardMaterial).map;
+        if (maybeMap && !disposedTexs.has(maybeMap)) {
+          disposedTexs.add(maybeMap);
+          maybeMap.dispose();
+        }
+        mat.dispose();
+      };
+
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+          disposedGeos.add(mesh.geometry);
+          mesh.geometry.dispose();
+        }
+        if (mesh.material) {
+          if (Array.isArray(mesh.material)) {
+            mesh.material.forEach(disposeMaterial);
+          } else {
+            disposeMaterial(mesh.material);
+          }
+        }
+      });
+
+      if (perfboardBottomBuild) {
+        perfboardBottomBuild.geometries.forEach((g) => {
+          if (!disposedGeos.has(g)) {
+            disposedGeos.add(g);
+            g.dispose();
+          }
+        });
+        perfboardBottomBuild.materials.forEach(disposeMaterial);
+      }
+
+      if (!disposedGeos.has(boardGeo)) boardGeo.dispose();
+      disposeMaterial(edgeMat);
+      disposeMaterial(topMat);
+      disposeMaterial(botMat);
+      if (!disposedTexs.has(topTex)) topTex.dispose();
+      if (!disposedTexs.has(botTex)) botTex.dispose();
+
       renderer.dispose();
       rendererRef.current = null;
     };
-  }, [open, mountEl, pcbState, sceneDesc, showComponents]);
+  }, [
+    open,
+    mountEl,
+    pcbState,
+    sceneDesc,
+    showComponents,
+    perfboardData,
+    perfboardSpec,
+    isPerfboardMode,
+    boardWidthMm,
+    boardHeightMm,
+    boardThicknessMm,
+  ]);
+
+  const perfboardBadgeLabel = perfboardSpec
+    ? `Perfboard ${perfboardSpec.material === 'fr4_green' ? 'FR-4 Verde' : 'Baquelita'} · ${perfboardSpec.widthMm}×${perfboardSpec.heightMm} mm`
+    : null;
 
   const handleCapturePng = () => {
     const renderer = rendererRef.current;
@@ -681,11 +1097,17 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
       const dataUrl = renderer.domElement.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = dataUrl;
-      a.download = `MagIA_PCB_3D_${pcbState.board.widthMm}x${pcbState.board.heightMm}mm.png`;
+      a.download = perfboardSpec
+        ? `MagIA_Perfboard_3D_${perfboardSpec.widthMm}x${perfboardSpec.heightMm}mm.png`
+        : `MagIA_PCB_3D_${pcbState.board.widthMm}x${pcbState.board.heightMm}mm.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      onNotify?.('📸 Captura 3D PNG de pre-producción descargada.');
+      onNotify?.(
+        perfboardSpec
+          ? '📸 Captura 3D PNG de placa perforada descargada.'
+          : '📸 Captura 3D PNG de pre-producción descargada.',
+      );
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'No se pudo exportar la captura 3D.');
     }
@@ -718,16 +1140,48 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
           gap: 1.5,
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <ThreeDRotationRoundedIcon sx={{ color: '#00F5D4' }} />
           <Box>
-            <Typography variant="subtitle1" fontWeight={900} sx={{ color: '#F8FAFC', lineHeight: 1.15 }}>
-              Vista 3D de Pre-Producción PCB
-            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Typography variant="subtitle1" fontWeight={900} sx={{ color: '#F8FAFC', lineHeight: 1.15 }}>
+                {isPerfboardMode ? 'Vista 3D de Placa Perforada (Perfboard)' : 'Vista 3D de Pre-Producción PCB'}
+              </Typography>
+              {perfboardBadgeLabel && (
+                <Chip
+                  size="small"
+                  label={perfboardBadgeLabel}
+                  sx={{
+                    height: 22,
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    backgroundColor:
+                      perfboardSpec?.material === 'fr4_green'
+                        ? 'rgba(22, 101, 52, 0.35)'
+                        : 'rgba(180, 123, 68, 0.3)',
+                    color: perfboardSpec?.material === 'fr4_green' ? '#86EFAC' : '#FDE68A',
+                    border: `1px solid ${
+                      perfboardSpec?.material === 'fr4_green'
+                        ? 'rgba(74, 222, 128, 0.5)'
+                        : 'rgba(245, 158, 11, 0.5)'
+                    }`,
+                  }}
+                />
+              )}
+            </Box>
             <Typography variant="caption" sx={{ color: '#94A3B8', fontFamily: 'monospace' }}>
-              FR-4 {sceneDesc.boardWidthMm}×{sceneDesc.boardHeightMm}×{sceneDesc.boardThicknessMm} mm ·{' '}
-              {pcbState.board.layerCount === 2 ? '2 Caras (F.Cu + B.Cu)' : '1 Cara (Bottom B.Cu)'} ·{' '}
-              {sceneDesc.components.length} piezas · Arrastra para rotar 360° · Shift+Arrastrar para mover · Rueda Zoom
+              {isPerfboardMode && perfboardSpec && perfboardData ? (
+                <>
+                  {perfboardSpec.materialLabel} · {perfboardSpec.cols}×{perfboardSpec.rows} agujeros (2.54 mm) ·{' '}
+                  {sceneDesc.components.length} piezas · {perfboardData.wires.length} conexiones · Arrastra para rotar 360° · Shift+Arrastrar para mover · Rueda Zoom
+                </>
+              ) : (
+                <>
+                  FR-4 {sceneDesc.boardWidthMm}×{sceneDesc.boardHeightMm}×{sceneDesc.boardThicknessMm} mm ·{' '}
+                  {pcbState.board.layerCount === 2 ? '2 Caras (F.Cu + B.Cu)' : '1 Cara (Bottom B.Cu)'} ·{' '}
+                  {sceneDesc.components.length} piezas · Arrastra para rotar 360° · Shift+Arrastrar para mover · Rueda Zoom
+                </>
+              )}
             </Typography>
           </Box>
         </Box>
@@ -736,7 +1190,7 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
         </IconButton>
       </DialogTitle>
 
-      {/* Barra de inspección 3D: Cámara + Color Máscara + Acabado Pads + Captura */}
+      {/* Barra de inspección 3D: Cámara + Color Máscara (solo PCB) + Acabado Pads (solo PCB) + Captura */}
       <Box
         sx={{
           px: 2,
@@ -749,15 +1203,26 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
           gap: 1,
         }}
       >
-        <Button size="small" variant="outlined" onClick={() => applyCameraPreset('top')} sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'none' }}>
-          Vista Superior (Top)
-        </Button>
-        <Button size="small" variant="outlined" onClick={() => applyCameraPreset('bottom')} sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'none' }}>
-          Vista Inferior (Soldaduras)
-        </Button>
         <Button size="small" variant="outlined" onClick={() => applyCameraPreset('iso')} sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'none' }}>
           Perspectiva Isométrica
         </Button>
+        <Button size="small" variant="outlined" onClick={() => applyCameraPreset('top')} sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'none' }}>
+          Vista Superior (Top)
+        </Button>
+        <Button
+          size="small"
+          variant={isPerfboardMode ? 'contained' : 'outlined'}
+          color={isPerfboardMode ? 'warning' : 'primary'}
+          onClick={() => applyCameraPreset('bottom')}
+          sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'none' }}
+        >
+          Vista Inferior (Soldaduras)
+        </Button>
+        {isPerfboardMode && (
+          <Button size="small" variant="outlined" onClick={() => applyCameraPreset('front')} sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'none' }}>
+            Vista Frontal
+          </Button>
+        )}
 
         <Button
           size="small"
@@ -781,50 +1246,54 @@ export const Pcb3DViewerModal: React.FC<Pcb3DViewerModalProps> = ({
           {showComponents ? 'Ocultar Componentes' : 'Mostrar Componentes'}
         </Button>
 
-        <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.6)' }} />
+        {!isPerfboardMode && (
+          <>
+            <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.6)' }} />
 
-        <Typography variant="caption" sx={{ color: '#94A3B8', fontWeight: 700 }}>
-          Máscara:
-        </Typography>
-        {MASK_OPTIONS.map((m) => (
-          <Tooltip key={m.id} title={`Máscara Antisoldante ${m.label}`} arrow>
-            <Box
-              onClick={() => onChangeBoardAppearance({ solderMask: m.id })}
-              sx={{
-                width: 20,
-                height: 20,
-                borderRadius: '50%',
-                backgroundColor: m.swatch,
-                cursor: 'pointer',
-                border:
-                  pcbState.board.solderMask === m.id
-                    ? '2.5px solid #00F5D4'
-                    : '1.5px solid rgba(255,255,255,0.45)',
-              }}
-            />
-          </Tooltip>
-        ))}
+            <Typography variant="caption" sx={{ color: '#94A3B8', fontWeight: 700 }}>
+              Máscara:
+            </Typography>
+            {MASK_OPTIONS.map((m) => (
+              <Tooltip key={m.id} title={`Máscara Antisoldante ${m.label}`} arrow>
+                <Box
+                  onClick={() => onChangeBoardAppearance?.({ solderMask: m.id })}
+                  sx={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: '50%',
+                    backgroundColor: m.swatch,
+                    cursor: 'pointer',
+                    border:
+                      pcbState.board.solderMask === m.id
+                        ? '2.5px solid #00F5D4'
+                        : '1.5px solid rgba(255,255,255,0.45)',
+                  }}
+                />
+              </Tooltip>
+            ))}
 
-        <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.6)' }} />
+            <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(71,85,105,0.6)' }} />
 
-        {(['HASL', 'ENIG'] as PcbSurfaceFinish[]).map((fin) => (
-          <Chip
-            key={fin}
-            size="small"
-            clickable
-            label={fin === 'ENIG' ? 'ENIG Dorado' : 'HASL Estaño'}
-            onClick={() => onChangeBoardAppearance({ finish: fin })}
-            sx={{
-              height: 24,
-              fontSize: '0.7rem',
-              fontWeight: 800,
-              backgroundColor:
-                pcbState.board.finish === fin ? 'rgba(234, 179, 8, 0.22)' : 'rgba(30, 41, 59, 0.85)',
-              color: pcbState.board.finish === fin ? '#FDE047' : '#CBD5E1',
-              border: `1px solid ${pcbState.board.finish === fin ? '#EAB308' : 'rgba(71,85,105,0.6)'}`,
-            }}
-          />
-        ))}
+            {(['HASL', 'ENIG'] as PcbSurfaceFinish[]).map((fin) => (
+              <Chip
+                key={fin}
+                size="small"
+                clickable
+                label={fin === 'ENIG' ? 'ENIG Dorado' : 'HASL Estaño'}
+                onClick={() => onChangeBoardAppearance?.({ finish: fin })}
+                sx={{
+                  height: 24,
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  backgroundColor:
+                    pcbState.board.finish === fin ? 'rgba(234, 179, 8, 0.22)' : 'rgba(30, 41, 59, 0.85)',
+                  color: pcbState.board.finish === fin ? '#FDE047' : '#CBD5E1',
+                  border: `1px solid ${pcbState.board.finish === fin ? '#EAB308' : 'rgba(71,85,105,0.6)'}`,
+                }}
+              />
+            ))}
+          </>
+        )}
 
         <Button
           size="small"

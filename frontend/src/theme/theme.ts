@@ -72,6 +72,25 @@ export const getControlMagiaTheme = (mode: 'dark' | 'light') => {
             padding: '8px 18px',
             fontWeight: 700,
             transition: 'all 0.25s ease',
+            '&.MuiButton-root.Mui-disabled': {
+              background: '#fecaca',
+              backgroundColor: '#fecaca',
+              color: '#7f1d1d',
+              border: '1px solid #f87171',
+              boxShadow: 'none',
+              opacity: 1,
+              cursor: 'not-allowed',
+              pointerEvents: 'auto',
+              '&:hover': {
+                background: '#fecaca',
+                backgroundColor: '#fecaca',
+                transform: 'none',
+                boxShadow: 'none',
+              },
+              '& .MuiSvgIcon-root': {
+                color: '#7f1d1d',
+              },
+            },
           },
           // Botón Primario / Desarrollo de Proyectos (Neón Turquesa-Cian)
           containedPrimary: {

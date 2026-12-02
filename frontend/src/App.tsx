@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { IdeWorkspaceProvider } from './context/IdeWorkspaceContext';
 import { MagiaAssistantProvider, useMagiaAssistant } from './contexts/MagiaAssistantContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { Logo } from './components/Logo';
 import { MagiaTutorWidget } from './components/academy/MagiaTutorWidget';
 
@@ -146,6 +147,21 @@ const PublicOnlyRoute: React.FC<{ children: React.ReactElement }> = ({ children 
   return children;
 };
 
+const RouteAwareErrorBoundary: React.FC<{
+  children: React.ReactNode;
+  scopeLabel?: string;
+}> = ({ children, scopeLabel }) => {
+  const location = useLocation();
+  return (
+    <AppErrorBoundary
+      scopeLabel={scopeLabel}
+      resetKey={`${location.pathname}${location.search}`}
+    >
+      {children}
+    </AppErrorBoundary>
+  );
+};
+
 export const App: React.FC = () => {
   return (
     <ThemeContextProvider>
@@ -153,6 +169,7 @@ export const App: React.FC = () => {
         <IdeWorkspaceProvider>
           <BrowserRouter>
             <MagiaAssistantProvider>
+            <RouteAwareErrorBoundary scopeLabel="MagIA-Control">
             <Suspense fallback={<PageLoader />}>
             <Routes>
               {/* Portal Público Dual (Cursos Didácticos / Desarrollo de Proyectos) */}
@@ -227,7 +244,9 @@ export const App: React.FC = () => {
                 path="/simulator"
                 element={
                   <ProtectedRoute>
-                    <SimulatorPage />
+                    <RouteAwareErrorBoundary scopeLabel="Simulador y Esquemáticos">
+                      <SimulatorPage />
+                    </RouteAwareErrorBoundary>
                   </ProtectedRoute>
                 }
               />
@@ -267,6 +286,7 @@ export const App: React.FC = () => {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
             </Suspense>
+            </RouteAwareErrorBoundary>
             <GlobalMagiaTutorHost />
             </MagiaAssistantProvider>
           </BrowserRouter>

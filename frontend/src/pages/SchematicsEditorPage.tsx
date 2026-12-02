@@ -504,7 +504,7 @@ export const SchematicsEditorPage: React.FC = () => {
   }, [paletteQuery, paletteTab, allTemplates, boardPalette, modulePalettes]);
 
   return (
-    <DashboardLayout title="Editor de Esquemáticos">
+    <DashboardLayout title="Taller Virtual">
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {/* Barra de herramientas superior */}
         <Paper
