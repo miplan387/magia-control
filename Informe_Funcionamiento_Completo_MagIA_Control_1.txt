@@ -1,0 +1,377 @@
+================================================================================
+INFORME TÉCNICO Y FUNCIONAL COMPLETO — PLATAFORMA MAGIA-CONTROL
+Revisión integral del código fuente (Frontend, Backend, BD y Panel Administrador)
+================================================================================
+
+1. RESUMEN EJECUTIVO
+--------------------------------------------------------------------------------
+MagIA-Control es una plataforma educativa y de ingeniería electrónica/STEAM
+"todo-en-uno" que integra en un mismo ecosistema web:
+  a) Una Academia Interactiva gamificada con 9 cursos y 41 lecciones en flujo
+     lineal de 6 pasos (conceptos, laboratorio virtual, reto final, taller
+     virtual guiado por IA, video real y cierre con logros).
+  b) Una Suite EDA/CAD completa en navegador: Simulador eléctrico en vivo a
+     60 FPS, Esquemático KiCad, Diseño PCB 1/2 caras con exportación Gerber/
+     Excellon/CPL/ZIP, Diseño en Placas Perforadas (Perfboard) y Visor 3D.
+  c) Un entorno IDE para microcontroladores (ESP32, ESP8266, Arduino, STM32):
+     Editor Visual de Bloques (Blockly), Editor de Código (CodeMirror) y
+     Conexión con Hardware Real por Web Serial / esptool-js.
+  d) Un Asistente IA Pedagógico Global ("Mago Merlín / MagIA") contextualizado
+     por lección y proyecto.
+  e) Un Panel Administrativo (Admin CRM + CMS + Configuraciones Globales) para
+     gestionar colegios, licencias, usuarios, cursos, multimedia, calendarios
+     escolares, biblioteca virtual, IA, planes comerciales y módulos del IDE.
+
+
+2. ARQUITECTURA TECNOLÓGICA Y SEGURIDAD
+--------------------------------------------------------------------------------
+2.1 Frontend (frontend/)
+  - Stack: React 18 + TypeScript 5 + Vite 5 + Material UI (MUI v5) +
+    React Router v6 + Three.js + Blockly + CodeMirror + esptool-js.
+  - Optimización: Carga perezosa (React.lazy + Suspense) en todas las páginas
+    principales, laboratorios creativos y Visor 3D (Pcb3DViewerModal en chunk
+    independiente para no arrastrar Three.js al bundle inicial).
+  - Resiliencia ante fallos: AppErrorBoundary (frontend/src/components/
+    AppErrorBoundary.tsx) envuelve tanto el árbol global de rutas en App.tsx
+    como la ruta crítica /simulator ("Simulador y Esquemáticos"), evitando
+    pantallas en blanco y ofreciendo recuperación de vista + copia de traza.
+
+2.2 Backend (backend/)
+  - Stack: NestJS + Prisma ORM + PostgreSQL (con soporte opcional Supabase).
+  - Endurecimiento de seguridad (backend/src/main.ts):
+    * Helmet con Content Security Policy (CSP) compatible con Web Serial, BLE,
+      SVG e iframes controlados (Wokwi).
+    * CORS estricto configurable por variable de entorno CORS_ORIGINS.
+    * ValidationPipe global con whitelist: true, transform: true y
+      forbidNonWhitelisted: true (bloquea propiedades no declaradas en DTOs).
+    * rawBody: true para verificación criptográfica HMAC de webhooks Stripe.
+  - Autenticación y RBAC (backend/src/auth/):
+    * JwtAuthGuard + RolesGuard + decorador @Roles(...).
+    * Roles soportados en Prisma (enum Role): user, admin, institution, guardian.
+    * Control anti-IDOR por propiedad de proyecto, organización, aula y vínculo
+      representante-estudiante (GuardianStudentLink).
+
+2.3 Base de Datos (backend/prisma/schema.prisma — 20 modelos)
+  - Usuarios y acceso: User, StudentProfile, DiagnosticProfile,
+    GuardianStudentLink.
+  - Proyectos e IDE: Project (ESP32 / Arduino / STM32; blocksData,
+    schematicData, codeData).
+  - Academia y progreso: Course, Lesson, QuizQuestion, CourseProgress.
+  - Instituciones y calendario: Organization, Classroom, AcademicCalendarConfig.
+  - Comercial y facturación: Plan, Subscription, Payment.
+  - Inteligencia Artificial: ChatMessage (modos tutor/agent), AiCache.
+  - Configuración y Biblioteca: SystemSetting, LibraryCategory, LibraryResource.
+
+
+3. MAPA DE RUTAS Y MÓDULOS DE LA PLATAFORMA (frontend/src/App.tsx)
+--------------------------------------------------------------------------------
+3.1 Rutas Públicas (Portal Dual)
+  - /                               : LandingPage (portal de bienvenida).
+  - /cursos                         : CoursesHubPage (catálogo, vitrina de 7
+                                      niveles y diagnóstico adaptativo).
+  - /cursos/:courseId/leccion/:id   : LessonPlayerPage (reproductor didáctico).
+  - /biblioteca                     : LibraryPage (biblioteca virtual con
+                                      buscador inteligente de datasheets).
+  - /materiales                     : MaterialsFinderPage (lista de materiales).
+  - /pricing                        : PricingPage (planes B2C y formulario B2B).
+  - /login, /register, /forgot-password : Autenticación.
+
+3.2 Rutas Protegidas (ProtectedRoute)
+  - /dashboard   : HomeDashboard (panel principal de estudiante/docente/tutor).
+  - /projects    : MyProjects (gestión de proyectos personales).
+  - /blocks      : BlocksEditorPage (programación visual Blockly + misiones).
+  - /code        : CodeEditorPage (editor C++/MicroPython con CodeMirror).
+  - /simulator   : SimulatorPage (Simulador 60 FPS + KiCad + PCB + Perfboard + 3D).
+  - /schematics  : Redirección automática a /simulator?mode=schematic.
+  - /hardware    : HardwareConnectPage (flasheo y monitor serial Web Serial).
+  - /chat-ia     : Redirección a /dashboard abriendo MagIA expandido.
+  - /profile     : ProfilePage (perfil, logros y configuración personal).
+  - /admin       : AdminDashboard (protegida con requireAdmin=true).
+
+
+4. ACADEMIA INTERACTIVA Y FLUJO LINEAL DE 6 PASOS
+--------------------------------------------------------------------------------
+4.1 Catálogo Actual (backend/src/academy/academy.catalog.ts)
+  - Principiante : 3 cursos | 22 lecciones (Electrónica Básica 16, Taller 3D 2,
+                                            Juegos/Sonido/RGB 4).
+  - Intermedio   : 3 cursos | 11 lecciones (Robótica/MCU 3, Hogar/Agro IoT 4,
+                                            Drones/Prótesis/Visión 4).
+  - Avanzado     : 2 cursos |  6 lecciones (IoT/BLE/MQTT 2, Electromedicina/PID 4).
+  - Docentes     : 1 curso  |  2 lecciones (Certificación STEAM 2).
+  - TOTAL        : 9 cursos | 41 lecciones.
+
+4.2 Progresión Adaptativa
+  - Vitrina de 7 niveles (frontend/src/lib/academyLevels.ts) mapeados a los
+    tiers Principiante, Intermedio y Avanzado.
+  - Formatos de estudio según nivel (evaluationEngine.ts):
+    * Micro-lecciones (Principiante): 1 bloque de lectura / 1 pregunta por ficha.
+    * Mini-lecciones  (Intermedio)  : 2 bloques / 1 pregunta por ficha.
+    * Maxi-lecciones  (Avanzado)    : 3 bloques / 2 preguntas por ficha.
+  - Vistas pedagógicas por edad/perfil: Explorador, Maker e Ingeniero.
+
+4.3 Flujo Lineal de 6 Pasos (LessonPlayerPage.tsx + LearningFlowStepper.tsx)
+  El recorrido es estrictamente secuencial hacia adelante, con Stepper visual
+  permanente ("Estás aquí" + guía dinámica "Siguiente acción:") y botones
+  bloqueados estilizados globalmente en rojo claro de alto contraste
+  (#fecaca / #7f1d1d):
+    Paso 1 · Aprendiendo (Fichas + Quiz):
+      Lectura enfocada ficha por ficha -> "¡Entendido! Hacer Quiz" -> al acertar
+      habilita directamente "Siguiente ficha ->" hasta "Ver resultados del
+      Paso 1 ->". Al aprobar (>= % configurado) aparece el único botón
+      "Avanzar al Paso 2 · Laboratorio ->".
+    Paso 2 · Probando (Laboratorio Interactivo):
+      13 laboratorios integrados (Circuito Cerrado, Código de Colores, Serie/
+      Paralelo, Multímetro/Protoboard, Transistor/Relé, PWM, y 7 Creative Labs:
+      Luces, Agro IoT, Prótesis EMG, Dron PID, Brazo con Visión, ECG y PID
+      Industrial). El botón "Continuar al Paso 3 · Haciendo y Reto ->" permanece
+      bloqueado hasta superar la misión interactiva del laboratorio.
+    Paso 3 · Haciendo (Reto Final):
+      Evaluación con sistema de vidas (corazones) y rachas combo. En la última
+      pregunta el botón "Finalizar Reto" evalúa localmente y, si aprueba, avanza
+      al Paso 4 sin disparar aún el cierre oficial en backend.
+    Paso 4 · Taller Virtual:
+      Proyecto práctico guiado paso a paso por Mago Merlín (Simulación ->
+      Esquemático -> Placa Perforada o PCB según nivel). Incluye checklist
+      interactivo y botón "Abrir Taller Virtual". El avance al Paso 5 permanece
+      bloqueado hasta abrir el Taller Virtual o completar el checklist.
+    Paso 5 · Video Real:
+      Un único reproductor multimedia por tema (YouTube o MP4/WebM local) con
+      seguimiento anti-salto (requireFullFinish=true). Bloquea "Continuar al
+      Resumen ->" hasta finalizar la reproducción real (o avanza sin bloqueo si
+      la lección no tiene video asignado).
+    Paso 6 · Resumen y Logros:
+      Muestra LessonSummaryClosureCard con conceptos dominados, puntaje,
+      precisión, mejor racha e insignia. El botón único "Completar Lección"
+      ejecuta el guardado oficial en backend (academyApi.completeLesson -> +XP
+      e insignias) y dispara la Gran Celebración (canvas con fuegos artificiales,
+      confeti, avatar animado de Mago Merlín y audio Web Audio API por capas).
+
+
+5. SUITE EDA / CAD, SIMULADOR 60 FPS E IDE DE HARDWARE
+--------------------------------------------------------------------------------
+5.1 Simulador y Esquemáticos (frontend/src/pages/SimulatorPage.tsx)
+  - Motor de simulación eléctrica en tiempo real a 60 FPS con evaluación de
+    circuitos discretos, firmware AST, LEDs, motores, sensores y pantallas.
+  - Instrumentos virtuales: Multímetros digital/analógico, Osciloscopios
+    analógico/digital (con cálculo de amplitud y frecuencia + modal "Uso"),
+    Generador de Señales, Analizador de Espectro FFT, Analizador Lógico y
+    Consola Serial UART condicional (visible solo en Simulador con MCU activo).
+  - Menú contextual de clic derecho (valores rápidos R/C/L, selector 3.3V/5V en
+    MCUs/módulos, copiar/pegar/rotar), estiramiento 2D de cables, etiquetas
+    independientes y librería Power (GND, VCC, +3.3V, +5V, +12V).
+  - Catálogo abierto: incluye ESP32 DOIT DevKit V1 de 30 pines reales, Creador
+    Visual de Componentes (DIL/Quad) e importador .json / .kicad_sym /
+    .kicad_mod / .pretty.
+
+5.2 Lienzos Integrados y Manufactura
+  - Esquemático KiCad: sincronización bidireccional (botón Sincronizar), motor
+    ERC, BOM y exportación .kicad_sch y .net.
+  - Diseño PCB (frontend/src/components/pcb/PcbEditorWorkspace.tsx): modo 1 y 2
+    caras, Ratsnest dinámico, Auto-Router, motor DRC, 4 taladros M3, Net Classes
+    y exportación completa Gerber RS-274X + Excellon (.drl) + CPL (.csv) + ZIP +
+    .kicad_pcb y .magia.pcb.json.
+  - Placa Perforada / Perfboard (frontend/src/components/perfboard/): catálogo
+    comercial 2.54 mm (FR-4 y Baquelita), vista espejo Top/Bottom, numeración
+    dual de pines, cableado con alambre esmaltado y puentes de estaño.
+  - Visor 3D (Pcb3DViewerModal.tsx): renderizado Three.js para PCB y Perfboard.
+
+5.3 Bloques, Código y Hardware Real
+  - Editor de Bloques (Blockly) con misiones verificables automáticamente
+    (verificador ERC + bloques requeridos) y generación de código.
+  - Editor de Código (CodeMirror) y flasheo directo por navegador con Web Serial
+    (esptool-js) para familias ESP32/ESP8266/Arduino/STM32.
+
+
+6. ASISTENTE GLOBAL MAGO MERLÍN / MAGIA
+--------------------------------------------------------------------------------
+  - Host único global (GlobalMagiaTutorHost en App.tsx + MagiaAssistantContext)
+    con botón flotante fijo en la esquina inferior derecha.
+  - Soporta modo BYOK en cliente (localStorage con Google Gemini / OpenAI /
+    modelos gratuitos sugeridos y fallback automático) y respaldo backend en
+    /ai con caché de respuestas teóricas (AiCache) y límites diarios por plan.
+  - Recibe contexto automático de la lección activa y modo guiado especial al
+    entrar al Taller Virtual.
+
+
+7. FUNCIONAMIENTO DETALLADO DEL DASHBOARD Y CONFIGURACIONES DEL ADMINISTRADOR
+--------------------------------------------------------------------------------
+El acceso administrativo está doblemente protegido:
+  - En Frontend: <ProtectedRoute requireAdmin={true}> redirige o muestra
+    "Acceso Restringido" si user.role !== 'admin'.
+  - En Backend : Todos los endpoints de administración exigen
+    @UseGuards(JwtAuthGuard, RolesGuard) y @Roles(Role.admin).
+
+El Usuario Administrador cuenta con DOS niveles de control:
+  (A) El Dashboard Central en /admin (AdminDashboard.tsx).
+  (B) Controles rápidos inline dentro de cada lección (LessonPlayerPage.tsx).
+
+--------------------------------------------------------------------------------
+7.A DASHBOARD CENTRAL DEL ADMINISTRADOR (/admin — AdminDashboard.tsx)
+--------------------------------------------------------------------------------
+Al entrar a /admin, la vista carga en paralelo 6 fuentes de datos del backend
+(overview comercial, usuarios, proyectos, organizaciones, suscripciones y cursos)
+y presenta:
+
+  1) Cabecera y 4 KPIs Ejecutivos de Negocio:
+     - ARR Estimado (Anual en USD).
+     - Colegios / Clientes (activos / totales).
+     - Licencias Escolares (cupos usados / cupos totales).
+     - Usuarios / Proyectos registrados en la plataforma.
+     - Botón rápido "+ Nuevo Colegio / Cliente".
+
+  2) Las 8 Pestañas Operativas del Panel Admin:
+
+     [Pestaña 1] Colegios y Clientes (CRM B2B)
+       - Tabla de instituciones (nombre, tipo, ciudad/país, contacto, plan y
+         cupos usados/máximos, licencia anual USD/año, estado active/expired).
+       - Acciones: crear nuevo colegio/cliente (modal con plan, cupos y precio),
+         alternar estado de licencia (Activar / Expirar) y eliminar registro.
+
+     [Pestaña 2] Suscripciones
+       - Visualización de suscripciones activas/históricas asociadas a usuarios
+         y planes (Stripe / manuales).
+
+     [Pestaña 3] Usuarios
+       - Listado de todos los usuarios registrados (nombre, correo, rol actual,
+         fecha de registro y número de proyectos).
+       - Acción directa: botón para promover o degradar rol entre USER y ADMIN
+         (PATCH /users/admin/:id/role).
+
+     [Pestaña 4] Proyectos
+       - Inventario global de proyectos creados por los usuarios (nombre,
+         descripción, tipo de placa ESP32/Arduino/STM32, propietario y fecha).
+
+     [Pestaña 5] CMS Cursos
+       - Gestión directa del catálogo en PostgreSQL:
+         * Crear nuevos cursos (slug automático, título, subtítulo, audiencia,
+           nivel, rango de edad, color y horas estimadas).
+         * Crear nuevas lecciones dentro de cualquier curso (título, resumen,
+           duración, XP, tipo de laboratorio, bloques teóricos y pregunta inicial).
+         * Eliminar lecciones del catálogo (reflejado de inmediato en /cursos).
+
+     [Pestaña 6] Calendarios Escolares (AcademicCalendarPanel.tsx)
+       - Configura calendarios académicos normativos por colegio u aula.
+       - Presets por país/modalidad: VE_MPPE (Venezuela), CO_CAL_A / CO_CAL_B
+         (Colombia), MX_SEP (México), ES_LOMLOE (España), AR_CL_PE_SUR (Cono
+         Sur), VACATION_INTENSIVE y CUSTOM.
+       - Define fecha inicio/fin, total de semanas, escala de notas (0–20, 0–10,
+         0–5, 0–7 o 0–100%), porcentaje mínimo de aprobación, distribución de
+         lapsos/trimestres por rango de lecciones y períodos de feriados.
+       - Nota operativa: cuando un colegio o aula tiene calendario normativo,
+         su escala y umbral institucional tienen prioridad sobre la regla global.
+
+     [Pestaña 7] Configuración General (AdminSystemSettingsPanel.tsx)
+       Es el centro neurálgico sin código de toda la plataforma. Se apoya en la
+       tabla SystemSetting (20 parámetros con caché TTL de 60 s en backend),
+       exponiendo GET /admin/settings/public (solo claves isPublic=true) y
+       GET/PATCH /admin/settings (solo Admin). Se divide en 6 sub-pestañas:
+
+       - Sub-pestaña 1: Identidad y Portada (categoría GENERAL)
+         * platform.name                : Nombre de marca visible.
+         * platform.tagline             : Subtítulo principal de portada.
+         * platform.announcementEnabled : Switch para banner de anuncio global.
+         * platform.announcement        : Texto del anuncio (ferias, avisos).
+         * platform.supportEmail        : Correo de soporte técnico.
+         * ide.defaultBoardProfile      : Placa por defecto del IDE (ej.
+                                          esp32_devkit_v1, esp32_s3, arduino_uno).
+
+       - Sub-pestaña 2: Reglas Académicas (categoría ACADEMY)
+         * academy.defaultPassingPercent    : Nota mínima por defecto (70%).
+         * academy.baseLessonXp             : XP base por lección aprobada (60).
+         * academy.maxLives                 : Vidas iniciales por reto (5).
+         * academy.allowGuestPreview        : Switch para exploración sin cuenta.
+         * library.datasheetSearchUrlTemplate : Plantilla HTTPS con {QUERY}.
+         * library.datasheetSearchCategorySlug: Slug del buscador de datasheets.
+         * ide.customComponentLibraries     : JSON sanitizado (máx. 256 KB) de
+                                              librerías personalizadas del Simulador.
+
+       - Sub-pestaña 3: Multimedia y Simuladores por Lección
+         * Selector de curso -> tabla de todas sus lecciones con estado visual
+           (Con Video / Sin Video, Con Wokwi, Con SimulIDE, Con PDF).
+         * Editor por lección (PATCH media en backend) con validación segura de
+           URLs: YouTube (extrae y valida ID estricto de 11 caracteres + botón
+           "Probar" con vista previa embebida), Wokwi (https://wokwi.com/...),
+           SimulIDE (.sim1) y Guía PDF HTTPS.
+
+       - Sub-pestaña 4: IA MagIA y Estado del Sistema (categoría AI)
+         * Panel de Salud en vivo (sin exponer claves ni secretos):
+           - PostgreSQL (Conectado / Error)
+           - Google Gemini API (Configurado / Modo Local)
+           - OpenAI API (Configurado / Modo Local)
+           - Stripe Pagos (Configurado / Modo Local)
+         * Gestión de AiCache: muestra total de entradas almacenadas y aciertos
+           ahorrados, con botón "Limpiar Caché de Respuestas IA"
+           (DELETE /admin/settings/ai-cache).
+         * Parámetros editables: ai.enabled (activar/pausar MagIA globalmente),
+           ai.freeDailyLimit (límite diario plan gratuito, defecto 10) y
+           ai.cacheEnabled (uso de caché teórica).
+
+       - Sub-pestaña 5: Planes y Precios (categoría BILLING + tabla Plan)
+         * Parámetros comerciales globales: billing.currency (USD),
+           billing.contactWhatsapp y billing.salesEmail.
+         * Tabla editable de planes B2C y B2B almacenados en PostgreSQL: permite
+           modificar nombre, precio mensual/anual, stripePriceId, tagline, cupos
+           (seats) y lista de beneficios sin tocar código.
+
+       - Sub-pestaña 6: Módulos Comerciales IDE (AdminHardwareModulesPanel.tsx)
+         * Editor CRUD visual de módulos electrónicos comerciales (sensores,
+           motores, relés, pantallas, comunicación, energía) almacenados en
+           ide.customHardwareModules (JSON validado con URLs HTTPS seguras).
+         * Define nombre, categoría, rango de voltaje, interfaz (I2C/SPI/UART/
+           PWM/Digital/Analógico), pines, especificaciones, ventajas/desventajas,
+           compatibilidad ESP32, costo estimado y datasheet; se refleja en tiempo
+           real en Bloques y Esquemáticos.
+
+     [Pestaña 8] Biblioteca Virtual (AdminLibraryPanel.tsx)
+       - Gestión completa de LibraryCategory y LibraryResource:
+         * Crear, editar, reordenar y eliminar categorías con color de lomo.
+         * Crear, editar y eliminar recursos (Tutorial, Video YouTube, Datasheet,
+           Guía PDF, Web/Documentación, Simulador) con subtemas, capítulos,
+           etiquetas y nivel pedagógico (pedagogyTier).
+         * Configuración directa del Buscador Especializado de Datasheets.
+
+--------------------------------------------------------------------------------
+7.B CONTROLES DE ADMINISTRADOR INLINE EN LA ACADEMIA (LessonPlayerPage.tsx)
+--------------------------------------------------------------------------------
+Cuando un usuario con rol ADMIN navega cualquier lección en /cursos/:id/leccion/:id,
+aparecen dos botones exclusivos en la cabecera de la lección:
+
+  1) "Editar Lección" (AdminLessonManagerModal.tsx):
+     Modal CMS completo de 4 pestañas para editar o eliminar la lección activa
+     directamente en PostgreSQL:
+     - General y Teoría (título, resumen, duración, XP, switch Premium, bloques).
+     - Multimedia y Recursos (video YouTube/local, duración, PDF, Wokwi,
+       SimulIDE y recursos adicionales).
+     - Laboratorio y Herramienta (selector de los 13 labTypes + labTool).
+     - Quiz (editor de preguntas con 4 opciones, respuesta correcta y explicación).
+
+  2) "Configurar Evaluación (Admin)" (AdminEvaluationConfigModal.tsx):
+     Permite calibrar las reglas de evaluación y video del motor de la Academia:
+     - Escala de Puntaje Máximo (rango 5 a 1000; defecto 100).
+     - Porcentaje Mínimo Aprobatorio (10% a 100%; defecto 70%).
+     - Penalización por respuesta incorrecta (0% a 100%; piso mínimo 0 pts).
+     - Distribución de Pesos por Fase (Conceptos + Laboratorio + Reto/IDE), con
+       validación estricta de suma exacta = 100%.
+     - Switch "Exigir visualización de video real" y override de URL/ruta de
+       video específico para la lección actual (incluyendo video demo local).
+     - Botón "Restaurar valores por defecto".
+     * Nota técnica: esta configuración rápida se persiste actualmente en
+       localStorage (ADMIN_EVAL_CONFIG_STORAGE_KEY), por lo que aplica de forma
+       inmediata en el navegador actual.
+
+
+8. ESTADO DE CALIDAD Y OBSERVACIONES TÉCNICAS
+--------------------------------------------------------------------------------
+  - Verificación automatizada actual:
+    * Frontend TypeScript (tsc --noEmit): 0 errores.
+    * Build de producción (tsc -b && vite build): 0 errores (1489 módulos).
+    * Suite unitaria frontend: 72/72 pruebas PASS (KiCad 29/29, CAD 6/6,
+      PCB 12/12, MagIA 7/7, Perfboard 4/4, Academy Evaluation Engine 14/14).
+  - Oportunidades de evolución recomendadas:
+    1. Persistir la configuración de AdminEvaluationConfigModal (pesos por fase,
+       penalización y overrides de video) también en SystemSetting del backend
+       para sincronizarla automáticamente entre todos los alumnos y navegadores.
+    2. Añadir persistencia en sessionStorage del paso activo de LessonPlayerPage
+       para que, al pulsar "Abrir Taller Virtual" y volver con el botón Atrás,
+       el alumno retome exactamente en el Paso 4 sin reiniciar al Paso 1.
+================================================================================

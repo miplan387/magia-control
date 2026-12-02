@@ -167,6 +167,7 @@ model Lesson {
   durationMin   Int            @default(5)
   xpReward      Int            @default(50)
   isPremium     Boolean        @default(false)
+  isPublished   Boolean        @default(true)
   labType       String?        // closed-circuit | resistor-color | series-parallel | multimeter | transistor-relay | digital-pwm | creative-*
   labConfig     Json?
   labTool       Json?

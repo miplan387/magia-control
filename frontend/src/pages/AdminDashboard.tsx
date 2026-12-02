@@ -11,12 +11,15 @@ import {
   DialogContent,
   DialogTitle,
   FormControl,
+  FormControlLabel,
   Grid,
+  IconButton,
   InputLabel,
   MenuItem,
   Paper,
   Select,
   Snackbar,
+  Switch,
   Tab,
   Table,
   TableBody,
@@ -26,6 +29,7 @@ import {
   TableRow,
   Tabs,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings';
@@ -35,7 +39,10 @@ import SchoolIcon from '@mui/icons-material/School';
 import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
+import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
@@ -43,8 +50,9 @@ import { LibraryBooksIcon } from '../components/LibraryBooksButton';
 import { useAuth } from '../context/AuthContext';
 import { DashboardLayout } from '../components/DashboardLayout';
 import { AcademicCalendarPanel } from '../components/AcademicCalendarPanel';
+import { AdminLessonManagerModal } from '../components/academy/AdminLessonManagerModal';
 import { academyApi, apiRequest, organizationsApi } from '../lib/api';
-import type { AdminOverview, CourseDefinition, OrganizationItem } from '../lib/api';
+import type { AdminOverview, CourseDefinition, CourseLesson, OrganizationItem } from '../lib/api';
 
 const AdminSystemSettingsPanel = lazy(() =>
   import('../components/AdminSystemSettingsPanel').then((m) => ({
@@ -87,6 +95,25 @@ export const AdminDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [snackbar, setSnackbar] = useState('');
+
+  // Filtro por nivel y edición directa en Pestaña 5 (CMS Cursos)
+  const [cmsLevelFilter, setCmsLevelFilter] = useState<string>('Todos');
+  const [editingCourse, setEditingCourse] = useState<{
+    id: string;
+    title: string;
+    subtitle: string;
+    audience: string;
+    level: string;
+    color: string;
+    estimatedHours: number;
+    isPublished: boolean;
+  } | null>(null);
+  const [editingLessonTarget, setEditingLessonTarget] = useState<{
+    courseId: string;
+    courseTitle: string;
+    lesson: CourseLesson;
+  } | null>(null);
+  const [reorderingCourseId, setReorderingCourseId] = useState<string | null>(null);
 
   // Modal CMS: Nuevo Curso
   const [courseModal, setCourseModal] = useState(false);
@@ -272,6 +299,80 @@ export const AdminDashboard: React.FC = () => {
     setSnackbar('Lección eliminada del catálogo.');
     fetchData();
   };
+
+  const handleSaveEditedCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCourse) return;
+    const updated = await academyApi.adminUpdateCourse(editingCourse.id, {
+      title: editingCourse.title,
+      subtitle: editingCourse.subtitle,
+      audience: editingCourse.audience,
+      level: editingCourse.level,
+      color: editingCourse.color,
+      estimatedHours: editingCourse.estimatedHours,
+      isPublished: editingCourse.isPublished,
+    });
+    setCourses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    setEditingCourse(null);
+    setSnackbar(`Curso "${updated.title}" actualizado en PostgreSQL.`);
+  };
+
+  const handleToggleCoursePublished = async (course: CourseDefinition) => {
+    const nextPublished = course.isPublished === false;
+    const updated = await academyApi.adminUpdateCourse(course.id, { isPublished: nextPublished });
+    setCourses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    setSnackbar(
+      `Curso "${course.title}" marcado como ${nextPublished ? 'Publicado' : 'Borrador'}.`,
+    );
+  };
+
+  const handleToggleLessonPublished = async (courseId: string, lesson: CourseLesson) => {
+    const nextPublished = lesson.isPublished === false;
+    await academyApi.adminUpdateLesson(lesson.id, { isPublished: nextPublished });
+    setCourses((prev) =>
+      prev.map((c) =>
+        c.id === courseId
+          ? {
+              ...c,
+              lessons: c.lessons.map((l) =>
+                l.id === lesson.id ? { ...l, isPublished: nextPublished } : l,
+              ),
+            }
+          : c,
+      ),
+    );
+    setSnackbar(
+      `Lección "${lesson.title}" marcada como ${nextPublished ? 'Publicada' : 'Borrador'}.`,
+    );
+  };
+
+  const handleMoveLesson = async (
+    course: CourseDefinition,
+    index: number,
+    direction: -1 | 1,
+  ) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= course.lessons.length) return;
+    const nextIds = course.lessons.map((l) => l.id);
+    const [moved] = nextIds.splice(index, 1);
+    nextIds.splice(targetIdx, 0, moved);
+    setReorderingCourseId(course.id);
+    try {
+      const updated = await academyApi.adminReorderLessons(course.id, nextIds);
+      if (updated) {
+        setCourses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      }
+      setSnackbar(`Orden de lecciones actualizado en "${course.title}".`);
+    } finally {
+      setReorderingCourseId(null);
+    }
+  };
+
+  const CMS_LEVEL_FILTERS = ['Todos', 'Principiante', 'Intermedio', 'Avanzado', 'Docentes'] as const;
+  const filteredCmsCourses =
+    cmsLevelFilter === 'Todos'
+      ? courses
+      : courses.filter((c) => (c.level || '').toLowerCase() === cmsLevelFilter.toLowerCase());
 
   return (
     <DashboardLayout title="Panel Admin MagIA-Control — Clientes, Colegios y Suscripciones">
@@ -510,13 +611,13 @@ export const AdminDashboard: React.FC = () => {
 
               {tabIndex === 4 && (
                 <Box sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
                     <Box>
                       <Typography variant="h6" fontWeight={800}>
                         CMS Académico Dinámico (PostgreSQL)
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
-                        Crea cursos, agrega lecciones con laboratorios interactivos y publica cambios al instante en /cursos sin tocar código.
+                        Filtra por nivel, edita cursos y lecciones (incluyendo video, teoría, lab y quiz), reordena lecciones y controla estado Publicado / Borrador sin tocar código.
                       </Typography>
                     </Box>
                     <Button
@@ -529,46 +630,173 @@ export const AdminDashboard: React.FC = () => {
                     </Button>
                   </Box>
 
-                  {courses.map((course) => (
+                  {/* Filtro por Nivel */}
+                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {CMS_LEVEL_FILTERS.map((lvl) => {
+                      const count =
+                        lvl === 'Todos'
+                          ? courses.length
+                          : courses.filter((c) => (c.level || '').toLowerCase() === lvl.toLowerCase()).length;
+                      const active = cmsLevelFilter === lvl;
+                      return (
+                        <Chip
+                          key={lvl}
+                          label={`${lvl} (${count})`}
+                          clickable
+                          color={active ? 'primary' : 'default'}
+                          variant={active ? 'filled' : 'outlined'}
+                          onClick={() => setCmsLevelFilter(lvl)}
+                          sx={{ fontWeight: active ? 900 : 700 }}
+                        />
+                      );
+                    })}
+                  </Box>
+
+                  {filteredCmsCourses.map((course) => {
+                    const isCoursePublished = course.isPublished !== false;
+                    return (
                     <Paper
                       key={course.id}
                       variant="outlined"
-                      sx={{ p: 2, borderRadius: 2.5, borderLeft: `4px solid ${course.color || '#00D4FF'}` }}
+                      sx={{
+                        p: 2,
+                        borderRadius: 2.5,
+                        borderLeft: `4px solid ${course.color || '#00D4FF'}`,
+                        opacity: isCoursePublished ? 1 : 0.78,
+                      }}
                     >
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.25, mb: 1.5 }}>
                         <Box>
-                          <Typography variant="subtitle1" fontWeight={800}>
-                            {course.title}
-                          </Typography>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                            <Typography variant="subtitle1" fontWeight={800}>
+                              {course.title}
+                            </Typography>
+                            <Chip
+                              size="small"
+                              label={isCoursePublished ? 'Publicado' : 'Borrador'}
+                              color={isCoursePublished ? 'success' : 'warning'}
+                              variant={isCoursePublished ? 'filled' : 'outlined'}
+                              sx={{ fontWeight: 800, height: 22 }}
+                            />
+                          </Box>
                           <Typography variant="caption" color="text.secondary">
-                            ID: <code>{course.id}</code> · Audiencia: {course.audience} · {course.level} · {course.lessons.length} lecciones
+                            ID: <code>{course.id}</code> · Audiencia: {course.audience} · Nivel: {course.level} · {course.estimatedHours}h · {course.lessons.length} lecciones
                           </Typography>
                         </Box>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="primary"
-                          startIcon={<AddRoundedIcon />}
-                          onClick={() => setLessonModalCourseId(course.id)}
-                        >
-                          Añadir Lección
-                        </Button>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                          <FormControlLabel
+                            sx={{ mr: 0.5 }}
+                            control={
+                              <Switch
+                                size="small"
+                                color="success"
+                                checked={isCoursePublished}
+                                onChange={() => void handleToggleCoursePublished(course)}
+                              />
+                            }
+                            label={
+                              <Typography variant="caption" fontWeight={700}>
+                                {isCoursePublished ? 'Publicado' : 'Borrador'}
+                              </Typography>
+                            }
+                          />
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="secondary"
+                            startIcon={<EditRoundedIcon />}
+                            onClick={() =>
+                              setEditingCourse({
+                                id: course.id,
+                                title: course.title,
+                                subtitle: course.subtitle,
+                                audience: course.audience,
+                                level: course.level,
+                                color: course.color || '#00D4FF',
+                                estimatedHours: course.estimatedHours || 6,
+                                isPublished: isCoursePublished,
+                              })
+                            }
+                          >
+                            Editar Curso
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="primary"
+                            startIcon={<AddRoundedIcon />}
+                            onClick={() => setLessonModalCourseId(course.id)}
+                          >
+                            Añadir Lección
+                          </Button>
+                        </Box>
                       </Box>
 
                       <Table size="small">
                         <TableHead>
                           <TableRow>
+                            <TableCell width={86}>Orden</TableCell>
                             <TableCell>Lección</TableCell>
-                            <TableCell>Laboratorio Interactivo</TableCell>
+                            <TableCell>Estado</TableCell>
+                            <TableCell>Laboratorio</TableCell>
                             <TableCell>XP / Duración</TableCell>
                             <TableCell>Preguntas</TableCell>
-                            <TableCell align="right">Eliminar</TableCell>
+                            <TableCell align="right">Acciones</TableCell>
                           </TableRow>
                         </TableHead>
                         <TableBody>
-                          {course.lessons.map((lesson) => (
-                            <TableRow key={lesson.id} hover>
-                              <TableCell sx={{ fontWeight: 600 }}>{lesson.title}</TableCell>
+                          {course.lessons.map((lesson, lIdx) => {
+                            const isLessonPub = lesson.isPublished !== false;
+                            return (
+                            <TableRow key={lesson.id} hover sx={{ opacity: isLessonPub ? 1 : 0.65 }}>
+                              <TableCell>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+                                  <Tooltip title="Subir orden">
+                                    <span>
+                                      <IconButton
+                                        size="small"
+                                        disabled={lIdx === 0 || reorderingCourseId === course.id}
+                                        onClick={() => void handleMoveLesson(course, lIdx, -1)}
+                                      >
+                                        <ArrowUpwardRoundedIcon sx={{ fontSize: 16 }} />
+                                      </IconButton>
+                                    </span>
+                                  </Tooltip>
+                                  <Tooltip title="Bajar orden">
+                                    <span>
+                                      <IconButton
+                                        size="small"
+                                        disabled={lIdx === course.lessons.length - 1 || reorderingCourseId === course.id}
+                                        onClick={() => void handleMoveLesson(course, lIdx, 1)}
+                                      >
+                                        <ArrowDownwardRoundedIcon sx={{ fontSize: 16 }} />
+                                      </IconButton>
+                                    </span>
+                                  </Tooltip>
+                                </Box>
+                              </TableCell>
+                              <TableCell sx={{ fontWeight: 600 }}>
+                                <Typography variant="body2" fontWeight={700}>
+                                  {lIdx + 1}. {lesson.title}
+                                </Typography>
+                                {lesson.videoUrl && (
+                                  <Chip
+                                    size="small"
+                                    label="Video asignado"
+                                    color="info"
+                                    variant="outlined"
+                                    sx={{ mt: 0.35, height: 18, fontSize: '0.65rem', fontWeight: 700 }}
+                                  />
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                <Switch
+                                  size="small"
+                                  color="success"
+                                  checked={isLessonPub}
+                                  onChange={() => void handleToggleLessonPublished(course.id, lesson)}
+                                />
+                              </TableCell>
                               <TableCell>
                                 <Chip
                                   label={lesson.labType || 'Teoría / Externo'}
@@ -580,20 +808,39 @@ export const AdminDashboard: React.FC = () => {
                               <TableCell>+{lesson.xpReward} XP · {lesson.durationMin}m</TableCell>
                               <TableCell>{lesson.questions?.length || 0}</TableCell>
                               <TableCell align="right">
-                                <Button
-                                  size="small"
-                                  color="error"
-                                  onClick={() => handleDeleteLesson(lesson.id)}
-                                >
-                                  <DeleteOutlineRoundedIcon fontSize="small" />
-                                </Button>
+                                <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    color="primary"
+                                    startIcon={<EditRoundedIcon fontSize="small" />}
+                                    onClick={() =>
+                                      setEditingLessonTarget({
+                                        courseId: course.id,
+                                        courseTitle: course.title,
+                                        lesson,
+                                      })
+                                    }
+                                  >
+                                    Editar Lección
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    color="error"
+                                    onClick={() => handleDeleteLesson(lesson.id)}
+                                  >
+                                    <DeleteOutlineRoundedIcon fontSize="small" />
+                                  </Button>
+                                </Box>
                               </TableCell>
                             </TableRow>
-                          ))}
+                            );
+                          })}
                         </TableBody>
                       </Table>
                     </Paper>
-                  ))}
+                    );
+                  })}
                 </Box>
               )}
 
@@ -763,6 +1010,128 @@ export const AdminDashboard: React.FC = () => {
           </DialogActions>
         </Box>
       </Dialog>
+
+      {/* Modal CMS: Editar Curso */}
+      <Dialog open={Boolean(editingCourse)} onClose={() => setEditingCourse(null)} maxWidth="sm" fullWidth>
+        {editingCourse && (
+          <Box component="form" onSubmit={handleSaveEditedCourse}>
+            <DialogTitle fontWeight={800}>Editar Curso ({editingCourse.id})</DialogTitle>
+            <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
+              <TextField
+                size="small"
+                label="Título del Curso"
+                required
+                value={editingCourse.title}
+                onChange={(e) => setEditingCourse((p) => (p ? { ...p, title: e.target.value } : p))}
+              />
+              <TextField
+                size="small"
+                label="Subtítulo / Descripción"
+                required
+                multiline
+                rows={2}
+                value={editingCourse.subtitle}
+                onChange={(e) => setEditingCourse((p) => (p ? { ...p, subtitle: e.target.value } : p))}
+              />
+              <Grid container spacing={1.5}>
+                <Grid item xs={6}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Nivel</InputLabel>
+                    <Select
+                      value={editingCourse.level}
+                      label="Nivel"
+                      onChange={(e) => setEditingCourse((p) => (p ? { ...p, level: e.target.value } : p))}
+                    >
+                      <MenuItem value="Principiante">Principiante</MenuItem>
+                      <MenuItem value="Intermedio">Intermedio</MenuItem>
+                      <MenuItem value="Avanzado">Avanzado</MenuItem>
+                      <MenuItem value="Docentes">Docentes</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
+                <Grid item xs={6}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Audiencia</InputLabel>
+                    <Select
+                      value={editingCourse.audience}
+                      label="Audiencia"
+                      onChange={(e) => setEditingCourse((p) => (p ? { ...p, audience: e.target.value } : p))}
+                    >
+                      <MenuItem value="student">Estudiantes</MenuItem>
+                      <MenuItem value="teacher">Docentes</MenuItem>
+                      <MenuItem value="fabrication">Taller 3D y Materiales</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
+              </Grid>
+              <Grid container spacing={1.5} alignItems="center">
+                <Grid item xs={4}>
+                  <TextField
+                    size="small"
+                    type="number"
+                    fullWidth
+                    label="Horas estimadas"
+                    value={editingCourse.estimatedHours}
+                    onChange={(e) =>
+                      setEditingCourse((p) => (p ? { ...p, estimatedHours: Number(e.target.value) } : p))
+                    }
+                  />
+                </Grid>
+                <Grid item xs={4}>
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="Color Hex"
+                    value={editingCourse.color}
+                    onChange={(e) => setEditingCourse((p) => (p ? { ...p, color: e.target.value } : p))}
+                  />
+                </Grid>
+                <Grid item xs={4}>
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        color="success"
+                        checked={editingCourse.isPublished}
+                        onChange={(e) =>
+                          setEditingCourse((p) => (p ? { ...p, isPublished: e.target.checked } : p))
+                        }
+                      />
+                    }
+                    label={editingCourse.isPublished ? 'Publicado' : 'Borrador'}
+                  />
+                </Grid>
+              </Grid>
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button onClick={() => setEditingCourse(null)}>Cancelar</Button>
+              <Button type="submit" variant="contained" color="primary">
+                Guardar Cambios
+              </Button>
+            </DialogActions>
+          </Box>
+        )}
+      </Dialog>
+
+      {/* Modal CMS: Editar Lección completa (teoría, video, lab, quiz) */}
+      {editingLessonTarget && (
+        <AdminLessonManagerModal
+          open={Boolean(editingLessonTarget)}
+          courseId={editingLessonTarget.courseId}
+          courseTitle={editingLessonTarget.courseTitle}
+          lesson={editingLessonTarget.lesson}
+          onClose={() => setEditingLessonTarget(null)}
+          onSaved={() => {
+            setEditingLessonTarget(null);
+            setSnackbar('Lección actualizada en PostgreSQL.');
+            fetchData();
+          }}
+          onDeleted={() => {
+            setEditingLessonTarget(null);
+            setSnackbar('Lección eliminada del catálogo.');
+            fetchData();
+          }}
+        />
+      )}
 
       <Snackbar open={Boolean(snackbar)} autoHideDuration={3500} onClose={() => setSnackbar('')} message={snackbar} />
     </DashboardLayout>

@@ -83,7 +83,7 @@ export async function seedAcademyCatalog(client: PrismaClient) {
           labType: LAB_TYPE_BY_LESSON[lesson.id] || null,
           labTool: lesson.labTool ? (lesson.labTool as any) : undefined,
           theoryBlocks: lesson.theoryBlocks,
-          sortOrder: lIdx,
+          sortOrder: lIdx + 1,
         },
         create: {
           id: lesson.id,
@@ -93,10 +93,13 @@ export async function seedAcademyCatalog(client: PrismaClient) {
           durationMin: lesson.durationMin,
           xpReward: lesson.xpReward,
           isPremium: Boolean(lesson.isPremium),
+          isPublished: true,
           labType: LAB_TYPE_BY_LESSON[lesson.id] || null,
           labTool: lesson.labTool ? (lesson.labTool as any) : undefined,
+          videoUrl: lesson.videoUrl ?? null,
+          videoDuration: lesson.videoDuration ?? null,
           theoryBlocks: lesson.theoryBlocks,
-          sortOrder: lIdx,
+          sortOrder: lIdx + 1,
         },
       });
 

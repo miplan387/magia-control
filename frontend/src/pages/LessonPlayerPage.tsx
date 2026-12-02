@@ -60,14 +60,19 @@ import {
 } from '../components/academy/MagicCelebrationOverlay';
 import { Step1ConceptRunner } from '../components/academy/Step1ConceptRunner';
 import {
+  DEFAULT_ADMIN_EVAL_CONFIG,
   buildConceptLearningCards,
+  buildSystemSettingsUpdatesFromEvalConfig,
   buildVirtualWorkshopMerlinGuide,
   canOpenVirtualWorkshop,
+  clearLessonFlowSnapshot,
   computeStep1EvaluationSummary,
   createStep1Session,
   formatVirtualWorkshopLabel,
   isMicrocontrollerLesson,
   loadAdminEvaluationConfig,
+  loadLessonFlowSnapshot,
+  parseAdminEvaluationConfigFromPublicSettings,
   parseVideoSource,
   resetAdminEvaluationConfig,
   resolveLearningFlowGuide,
@@ -76,7 +81,9 @@ import {
   resolveLessonPracticeVideoSource,
   resolveSixStepFlowGates,
   saveAdminEvaluationConfig,
+  saveLessonFlowSnapshot,
   shouldShowAiFirmwarePracticeCard,
+  shouldShowIdeButton,
 } from '../lib/academy/evaluationEngine';
 import type {
   AdminEvaluationConfig,
@@ -91,7 +98,7 @@ import {
   toggleMagicSoundMuted,
 } from '../lib/academy/magicSound';
 import { useMagiaAssistant } from '../contexts/MagiaAssistantContext';
-import { academyApi, projectsApi } from '../lib/api';
+import { academyApi, projectsApi, systemSettingsApi } from '../lib/api';
 import type {
   CourseDefinition,
   CourseLesson,
@@ -235,6 +242,30 @@ export const LessonPlayerPage: React.FC = () => {
     loadAdminEvaluationConfig(),
   );
   const [adminEvalConfigOpen, setAdminEvalConfigOpen] = useState(false);
+  const [savingEvalConfig, setSavingEvalConfig] = useState(false);
+
+  // Hidratar reglas globales de evaluación desde PostgreSQL (SystemSetting público)
+  useEffect(() => {
+    let active = true;
+    systemSettingsApi
+      .getPublic()
+      .then((res) => {
+        if (!active || !res?.values) return;
+        const hydrated = parseAdminEvaluationConfigFromPublicSettings(
+          res.values,
+          loadAdminEvaluationConfig(),
+        );
+        saveAdminEvaluationConfig(hydrated);
+        setEvalConfig(hydrated);
+        setPassingPercent((prev) => hydrated.passingPercentage || prev);
+      })
+      .catch(() => {
+        // Fallback offline seguro al caché en localStorage
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [step1SessionsByKey, setStep1SessionsByKey] = useState<
     Record<string, Step1SessionState>
   >({});
@@ -337,7 +368,37 @@ export const LessonPlayerPage: React.FC = () => {
         const found = c.lessons.find((l) => l.id === lessonId) || c.lessons[0] || null;
         setLesson(found);
         const lab = found ? resolveLabType(found) : null;
-        setActiveTab('theory');
+        const restored = found ? loadLessonFlowSnapshot(c.id, found.id) : null;
+        const restoredKey = found ? `${c.id}:${found.id}` : '';
+        if (restored && restoredKey) {
+          setActiveTab(restored.activeTab);
+          if (restored.step1Session) {
+            setStep1SessionsByKey((prev) => ({ ...prev, [restoredKey]: restored.step1Session! }));
+          }
+          if (restored.labCompleted) {
+            setLabMissionCompletedByKey((prev) => ({ ...prev, [restoredKey]: true }));
+          }
+          if (restored.quizPassed) {
+            setQuizPassedByKey((prev) => ({ ...prev, [restoredKey]: true }));
+          }
+          if (restored.workshopCompleted) {
+            setWorkshopCompletedByKey((prev) => ({ ...prev, [restoredKey]: true }));
+          }
+          if (restored.workshopChecklist && restored.workshopChecklist.length > 0) {
+            setWorkshopChecklistByKey((prev) => ({
+              ...prev,
+              [restoredKey]: restored.workshopChecklist!,
+            }));
+          }
+          if (restored.videoCompleted) {
+            setVideoCompletedByKey((prev) => ({ ...prev, [restoredKey]: true }));
+          }
+          if (restored.lastScore && restored.lastScore > 0) {
+            setLastScore(restored.lastScore);
+          }
+        } else {
+          setActiveTab('theory');
+        }
         if (state?.progress) setProgressItems(state.progress);
         if (state?.profile) setDiagnosticProfile(state.profile);
         if (state?.passingPercent) setPassingPercent(state.passingPercent);
@@ -365,6 +426,36 @@ export const LessonPlayerPage: React.FC = () => {
       })
       .finally(() => setLoading(false));
   }, [courseId, lessonId, isAuthenticated]);
+
+  // Persistir automáticamente el paso activo y progreso en sessionStorage
+  // para retomar exactamente en el Paso 4 al volver del Taller Virtual (/simulator).
+  useEffect(() => {
+    if (loading || !course || !lesson || !lessonKey) return;
+    if (activeTab === 'finished') return;
+    saveLessonFlowSnapshot(course.id, lesson.id, {
+      activeTab,
+      step1Session: step1SessionsByKey[lessonKey] ?? null,
+      labCompleted: Boolean(labMissionCompletedByKey[lessonKey]),
+      quizPassed: Boolean(quizPassedByKey[lessonKey]),
+      workshopCompleted: Boolean(workshopCompletedByKey[lessonKey]),
+      workshopChecklist: workshopChecklistByKey[lessonKey] ?? [],
+      videoCompleted: Boolean(videoCompletedByKey[lessonKey]),
+      lastScore,
+    });
+  }, [
+    loading,
+    course,
+    lesson,
+    lessonKey,
+    activeTab,
+    step1SessionsByKey,
+    labMissionCompletedByKey,
+    quizPassedByKey,
+    workshopCompletedByKey,
+    workshopChecklistByKey,
+    videoCompletedByKey,
+    lastScore,
+  ]);
 
   // Atajos de teclado ágiles estilo Duolingo en Paso 3 (Quiz): teclas 1-4 seleccionan opción
   useEffect(() => {
@@ -663,6 +754,7 @@ export const LessonPlayerPage: React.FC = () => {
     setPraiseMessage(praise);
     setNewBadges(unlockedNow);
     setXpAwarded(earned);
+    clearLessonFlowSnapshot(course.id, lesson.id);
     triggerMagicCelebration('lesson', summary.bestStreak, summary.badge.title);
     setActiveTab('finished');
   };
@@ -1344,6 +1436,16 @@ export const LessonPlayerPage: React.FC = () => {
                           if (lessonKey) {
                             setWorkshopCompletedByKey((prev) => ({ ...prev, [lessonKey]: true }));
                           }
+                          saveLessonFlowSnapshot(course.id, lesson.id, {
+                            activeTab: 'workshop',
+                            step1Session: currentStep1Session,
+                            labCompleted: isCurrentLabCompleted,
+                            quizPassed: isCurrentQuizPassed,
+                            workshopCompleted: true,
+                            workshopChecklist: (lessonKey && workshopChecklistByKey[lessonKey]) || [],
+                            videoCompleted: isCurrentVideoCompleted,
+                            lastScore,
+                          });
                           startVirtualWorkshopGuide(
                             { lessonKey: merlinGuide.lessonKey, context: merlinGuide.context },
                             merlinGuide.initialPrompt,
@@ -1491,6 +1593,66 @@ export const LessonPlayerPage: React.FC = () => {
                   </Box>
 
                   <LessonMediaResources lesson={lesson} />
+
+                  {/* Bloque de apertura para la lección introductoria eb-0: Pregunta + Concepto + Video */}
+                  {lesson.id === 'eb-0' && (
+                    <Paper
+                      variant="outlined"
+                      sx={{
+                        p: { xs: 2, md: 3 },
+                        mb: 3,
+                        borderRadius: 3.5,
+                        borderColor: 'rgba(0, 245, 212, 0.5)',
+                        background: isDark
+                          ? 'linear-gradient(135deg, rgba(0, 245, 212, 0.08) 0%, rgba(15, 23, 42, 0.7) 100%)'
+                          : 'linear-gradient(135deg, rgba(240, 253, 250, 0.95) 0%, #FFFFFF 100%)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <Box>
+                        <Chip
+                          size="small"
+                          color="primary"
+                          label="Introducción al Curso · Video de Apertura"
+                          sx={{ fontWeight: 900, mb: 1 }}
+                        />
+                        <Typography variant="h5" fontWeight={900} gutterBottom>
+                          {lesson.title}
+                        </Typography>
+                        <Typography
+                          variant="body1"
+                          sx={{
+                            fontSize: { xs: '1rem', md: '1.08rem' },
+                            lineHeight: 1.72,
+                            fontWeight: 600,
+                            color: 'text.primary',
+                          }}
+                        >
+                          {lesson.summary}
+                        </Typography>
+                      </Box>
+
+                      {hasValidPracticeVideo && (
+                        <LessonVideoPlayer
+                          videoSource={practiceVideoSource}
+                          required={false}
+                          requireFullFinish={true}
+                          completed={isCurrentVideoCompleted}
+                          onVideoCompleted={() => {
+                            if (lessonKey) {
+                              setVideoCompletedByKey((prev) => ({ ...prev, [lessonKey]: true }));
+                            }
+                            triggerMagicCelebration('lab');
+                            setSnackbar(
+                              '🎬 ¡Video de apertura completado! Tu requisito de video ya quedó acreditado para el Paso 5.',
+                            );
+                          }}
+                        />
+                      )}
+                    </Paper>
+                  )}
 
                   {currentStep1Session && (
                     <Step1ConceptRunner
@@ -1951,7 +2113,7 @@ export const LessonPlayerPage: React.FC = () => {
                   )}
 
                   <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', justifyContent: 'center', mt: 1 }}>
-                    {lessonRequiresIde && (
+                    {shouldShowIdeButton(lesson, course) && (
                       <Button
                         variant="contained"
                         color="success"
@@ -2039,20 +2201,39 @@ export const LessonPlayerPage: React.FC = () => {
         <AdminEvaluationConfigModal
           open={adminEvalConfigOpen}
           config={evalConfig}
-          currentLessonKey={lessonKey}
-          currentLessonTitle={lesson?.title}
-          currentLessonVideoSource={practiceVideoSource}
+          saving={savingEvalConfig}
           onClose={() => setAdminEvalConfigOpen(false)}
-          onSave={(next) => {
-            const saved = saveAdminEvaluationConfig(next);
-            setEvalConfig(saved);
-            setAdminEvalConfigOpen(false);
-            setSnackbar('✅ Configuración de evaluación guardada correctamente.');
+          onSave={async (next) => {
+            setSavingEvalConfig(true);
+            const cached = saveAdminEvaluationConfig(next);
+            setEvalConfig(cached);
+            setPassingPercent(cached.passingPercentage);
+            try {
+              await systemSettingsApi.adminUpdate(buildSystemSettingsUpdatesFromEvalConfig(cached));
+              setAdminEvalConfigOpen(false);
+              setSnackbar('✅ Reglas de evaluación guardadas en PostgreSQL para todos los estudiantes.');
+            } catch {
+              setAdminEvalConfigOpen(false);
+              setSnackbar('⚠️ Guardado en caché local (sin conexión al servidor).');
+            } finally {
+              setSavingEvalConfig(false);
+            }
           }}
-          onResetDefaults={() => {
+          onResetDefaults={async () => {
+            setSavingEvalConfig(true);
             const defaults = resetAdminEvaluationConfig();
             setEvalConfig(defaults);
-            setSnackbar('🔄 Configuración de evaluación restaurada a valores por defecto.');
+            setPassingPercent(defaults.passingPercentage);
+            try {
+              await systemSettingsApi.adminUpdate(
+                buildSystemSettingsUpdatesFromEvalConfig(DEFAULT_ADMIN_EVAL_CONFIG),
+              );
+              setSnackbar('🔄 Reglas de evaluación restauradas en PostgreSQL.');
+            } catch {
+              setSnackbar('🔄 Reglas restauradas en caché local.');
+            } finally {
+              setSavingEvalConfig(false);
+            }
           }}
         />
       )}

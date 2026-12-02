@@ -102,6 +102,7 @@ export interface CourseLesson {
   wokwiUrl?: string | null;
   simulideUrl?: string | null;
   guidePdfUrl?: string | null;
+  isPublished?: boolean;
   labTool?: {
     name: string;
     type: 'internal' | 'external';
@@ -126,6 +127,7 @@ export interface CourseDefinition {
   estimatedHours: number;
   tags: string[];
   recommendedMaterials: string[];
+  isPublished?: boolean;
   lessons: CourseLesson[];
 }
 
@@ -784,6 +786,32 @@ export const academyApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  adminUpdateCourse: (
+    courseId: string,
+    payload: {
+      title?: string;
+      subtitle?: string;
+      audience?: string;
+      level?: string;
+      ageRange?: string;
+      color?: string;
+      estimatedHours?: number;
+      isPublished?: boolean;
+      sortOrder?: number;
+    },
+  ) =>
+    apiRequest<CourseDefinition>(`/academy/admin/courses/${encodeURIComponent(courseId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminReorderLessons: (courseId: string, lessonIds: string[]) =>
+    apiRequest<CourseDefinition>(
+      `/academy/admin/courses/${encodeURIComponent(courseId)}/lessons/reorder`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ lessonIds }),
+      },
+    ),
   adminCreateLesson: (
     courseId: string,
     payload: {
@@ -792,6 +820,7 @@ export const academyApi = {
       durationMin?: number;
       xpReward?: number;
       isPremium?: boolean;
+      isPublished?: boolean;
       labType?: string | null;
       sortOrder?: number;
       videoUrl?: string | null;
@@ -822,6 +851,7 @@ export const academyApi = {
       durationMin?: number;
       xpReward?: number;
       isPremium?: boolean;
+      isPublished?: boolean;
       labType?: string | null;
       sortOrder?: number;
       videoUrl?: string | null;

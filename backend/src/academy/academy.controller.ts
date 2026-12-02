@@ -76,6 +76,24 @@ class CreateCourseDto {
   @IsOptional() @IsBoolean() isPublished?: boolean;
 }
 
+class UpdateCourseDto {
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(180) title?: string;
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(1200) subtitle?: string;
+  @IsOptional() @IsString() audience?: string;
+  @IsOptional() @IsString() level?: string;
+  @IsOptional() @IsString() ageRange?: string;
+  @IsOptional() @IsString() color?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(500) estimatedHours?: number;
+  @IsOptional() @IsBoolean() isPublished?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(500) sortOrder?: number;
+}
+
+class ReorderLessonsDto {
+  @IsArray()
+  @IsString({ each: true })
+  lessonIds: string[];
+}
+
 class CreateLessonDto {
   @IsOptional() @IsString() @MaxLength(80) id?: string;
   @IsString() @IsNotEmpty() @MaxLength(180) title: string;
@@ -83,6 +101,7 @@ class CreateLessonDto {
   @IsOptional() @IsInt() @Min(1) @Max(240) durationMin?: number;
   @IsOptional() @IsInt() @Min(5) @Max(2000) xpReward?: number;
   @IsOptional() @IsBoolean() isPremium?: boolean;
+  @IsOptional() @IsBoolean() isPublished?: boolean;
   @IsOptional() @IsString() @MaxLength(80) labType?: string | null;
   @IsOptional() @IsInt() @Min(0) @Max(500) sortOrder?: number;
   @IsOptional() @IsString() @MaxLength(500) videoUrl?: string | null;
@@ -107,6 +126,7 @@ class UpdateLessonDto {
   @IsOptional() @IsInt() @Min(1) @Max(240) durationMin?: number;
   @IsOptional() @IsInt() @Min(5) @Max(2000) xpReward?: number;
   @IsOptional() @IsBoolean() isPremium?: boolean;
+  @IsOptional() @IsBoolean() isPublished?: boolean;
   @IsOptional() @IsString() @MaxLength(80) labType?: string | null;
   @IsOptional() @IsInt() @Min(0) @Max(500) sortOrder?: number;
   @IsOptional() @IsString() @MaxLength(500) videoUrl?: string | null;
@@ -307,6 +327,26 @@ export class AcademyController {
   @Post('admin/courses')
   adminCreateCourse(@Body() dto: CreateCourseDto) {
     return this.academyService.createCourse(dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.admin)
+  @Patch('admin/courses/:courseId')
+  adminUpdateCourse(
+    @Param('courseId') courseId: string,
+    @Body() dto: UpdateCourseDto,
+  ) {
+    return this.academyService.updateCourse(courseId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.admin)
+  @Patch('admin/courses/:courseId/lessons/reorder')
+  adminReorderLessons(
+    @Param('courseId') courseId: string,
+    @Body() dto: ReorderLessonsDto,
+  ) {
+    return this.academyService.reorderCourseLessons(courseId, dto.lessonIds);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

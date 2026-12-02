@@ -566,8 +566,14 @@ export class SystemSettingsService implements OnModuleInit {
       if (!Number.isFinite(n)) {
         throw new BadRequestException(`El parámetro "${key}" requiere un valor numérico válido.`);
       }
+      if (key === 'academy.maxScore' && (n < 5 || n > 1000)) {
+        throw new BadRequestException('La escala de puntaje máximo debe estar entre 5 y 1000.');
+      }
       if (key === 'academy.defaultPassingPercent' && (n < 10 || n > 100)) {
         throw new BadRequestException('El porcentaje de aprobación debe estar entre 10 y 100.');
+      }
+      if (key === 'academy.wrongAnswerPenaltyPercent' && (n < 0 || n > 100)) {
+        throw new BadRequestException('La penalización por respuesta incorrecta debe estar entre 0 y 100.');
       }
       if (key === 'academy.maxLives' && (n < 1 || n > 20)) {
         throw new BadRequestException('Las vidas iniciales deben estar entre 1 y 20.');
@@ -596,6 +602,35 @@ export class SystemSettingsService implements OnModuleInit {
       }
       if (key === 'ide.customComponentLibraries') {
         return sanitizeCustomComponentLibrariesJson(str);
+      }
+      if (key === 'academy.phaseWeights') {
+        let parsed: any;
+        try {
+          parsed = JSON.parse(str);
+        } catch {
+          throw new BadRequestException('academy.phaseWeights debe ser un objeto JSON válido.');
+        }
+        const concepts = Number(parsed?.concepts);
+        const lab = Number(parsed?.lab);
+        const challengeIde = Number(parsed?.challengeIde);
+        if (
+          ![concepts, lab, challengeIde].every((v) => Number.isFinite(v) && v >= 0 && v <= 100)
+        ) {
+          throw new BadRequestException(
+            'Los pesos de fase (concepts, lab, challengeIde) deben ser números entre 0 y 100.',
+          );
+        }
+        const total = Math.round((concepts + lab + challengeIde) * 100) / 100;
+        if (Math.abs(total - 100) > 1e-6) {
+          throw new BadRequestException(
+            `La suma de los pesos por fase debe ser exactamente 100% (actual: ${total}%).`,
+          );
+        }
+        return JSON.stringify({
+          concepts: Math.round(concepts * 100) / 100,
+          lab: Math.round(lab * 100) / 100,
+          challengeIde: Math.round(challengeIde * 100) / 100,
+        });
       }
       try {
         JSON.parse(str);

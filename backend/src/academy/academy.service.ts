@@ -230,6 +230,7 @@ export class AcademyService implements OnModuleInit {
         durationMin: l.durationMin,
         xpReward: l.xpReward,
         isPremium: l.isPremium,
+        isPublished: l.isPublished ?? true,
         labType: l.labType || DEFAULT_LAB_TYPES[l.id] || undefined,
         labConfig: l.labConfig || undefined,
         labTool: l.labTool || undefined,
@@ -257,6 +258,7 @@ export class AcademyService implements OnModuleInit {
         orderBy: { sortOrder: 'asc' },
         include: {
           lessons: {
+            where: includeDrafts ? undefined : { isPublished: true },
             orderBy: { sortOrder: 'asc' },
             include: { questions: { orderBy: { sortOrder: 'asc' } } },
           },
@@ -284,6 +286,7 @@ export class AcademyService implements OnModuleInit {
         where: { id: courseId },
         include: {
           lessons: {
+            where: { isPublished: true },
             orderBy: { sortOrder: 'asc' },
             include: { questions: { orderBy: { sortOrder: 'asc' } } },
           },
@@ -432,6 +435,86 @@ export class AcademyService implements OnModuleInit {
     });
   }
 
+  async updateCourse(
+    courseId: string,
+    dto: {
+      title?: string;
+      subtitle?: string;
+      audience?: string;
+      level?: string;
+      ageRange?: string;
+      color?: string;
+      estimatedHours?: number;
+      isPublished?: boolean;
+      sortOrder?: number;
+    },
+  ) {
+    const existing = await this.prisma.course.findUnique({ where: { id: courseId } });
+    if (!existing) {
+      throw new NotFoundException('Curso no encontrado');
+    }
+    const data: Record<string, any> = {};
+    if (dto.title !== undefined) data.title = dto.title.trim();
+    if (dto.subtitle !== undefined) data.subtitle = dto.subtitle.trim();
+    if (dto.audience !== undefined) data.audience = dto.audience.trim();
+    if (dto.level !== undefined) data.level = dto.level.trim();
+    if (dto.ageRange !== undefined) data.ageRange = dto.ageRange.trim();
+    if (dto.color !== undefined) data.color = dto.color.trim();
+    if (dto.estimatedHours !== undefined) data.estimatedHours = dto.estimatedHours;
+    if (dto.isPublished !== undefined) data.isPublished = Boolean(dto.isPublished);
+    if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
+
+    const updated = await this.prisma.course.update({
+      where: { id: courseId },
+      data,
+      include: {
+        lessons: {
+          orderBy: { sortOrder: 'asc' },
+          include: { questions: { orderBy: { sortOrder: 'asc' } } },
+        },
+      },
+    });
+    return this.mapDbCourse(updated);
+  }
+
+  async reorderCourseLessons(courseId: string, lessonIds: string[]) {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: { lessons: { select: { id: true } } },
+    });
+    if (!course) {
+      throw new NotFoundException('Curso no encontrado');
+    }
+    const validIds = new Set(course.lessons.map((l) => l.id));
+    const orderedUnique = Array.from(new Set(lessonIds)).filter((id) => validIds.has(id));
+    // Mantener al final cualquier lección del curso que no viniera en el arreglo
+    for (const l of course.lessons) {
+      if (!orderedUnique.includes(l.id)) {
+        orderedUnique.push(l.id);
+      }
+    }
+
+    await this.prisma.$transaction(
+      orderedUnique.map((id, idx) =>
+        this.prisma.lesson.update({
+          where: { id },
+          data: { sortOrder: idx },
+        }),
+      ),
+    );
+
+    const refreshed = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      include: {
+        lessons: {
+          orderBy: { sortOrder: 'asc' },
+          include: { questions: { orderBy: { sortOrder: 'asc' } } },
+        },
+      },
+    });
+    return refreshed ? this.mapDbCourse(refreshed) : null;
+  }
+
   private validateLessonMediaFields(dto: {
     videoUrl?: string | null;
     videoDuration?: string | null;
@@ -445,11 +528,18 @@ export class AcademyService implements OnModuleInit {
       const raw = (dto.videoUrl || '').trim();
       if (!raw) {
         data.videoUrl = null;
+      } else if (/^\/videos\/[a-zA-Z0-9._/-]+\.(mp4|webm|ogg)(\?.*)?$/i.test(raw)) {
+        data.videoUrl = raw;
+      } else if (
+        /^https:\/\/.+\.(mp4|webm|ogg)(\?.*)?$/i.test(raw) &&
+        Boolean(validateSafeHttpsUrl(raw))
+      ) {
+        data.videoUrl = raw;
       } else {
         const normalized = normalizeYouTubeUrl(raw);
         if (!normalized) {
           throw new BadRequestException(
-            'URL o ID de YouTube inválido. Usa un enlace oficial de youtube.com, youtu.be o un ID de 11 caracteres.',
+            'URL o ID de YouTube inválido. Usa un enlace oficial de YouTube, un ID de 11 caracteres, una ruta local /videos/*.mp4 o una URL HTTPS .mp4/.webm.',
           );
         }
         data.videoUrl = normalized.url;
@@ -592,6 +682,7 @@ export class AcademyService implements OnModuleInit {
       durationMin?: number;
       xpReward?: number;
       isPremium?: boolean;
+      isPublished?: boolean;
       labType?: string | null;
       sortOrder?: number;
       videoUrl?: string | null;
@@ -631,6 +722,7 @@ export class AcademyService implements OnModuleInit {
         durationMin: dto.durationMin || 5,
         xpReward: dto.xpReward || baseXp,
         isPremium: Boolean(dto.isPremium),
+        isPublished: dto.isPublished ?? true,
         labType: dto.labType?.trim() || null,
         ...(cleanConfig !== undefined ? { labConfig: cleanConfig } : {}),
         ...(dto.labTool !== undefined && dto.labTool !== null ? { labTool: dto.labTool } : {}),
@@ -655,6 +747,7 @@ export class AcademyService implements OnModuleInit {
       durationMin?: number;
       xpReward?: number;
       isPremium?: boolean;
+      isPublished?: boolean;
       labType?: string | null;
       sortOrder?: number;
       videoUrl?: string | null;
@@ -688,6 +781,7 @@ export class AcademyService implements OnModuleInit {
     if (dto.durationMin !== undefined) data.durationMin = dto.durationMin;
     if (dto.xpReward !== undefined) data.xpReward = dto.xpReward;
     if (dto.isPremium !== undefined) data.isPremium = Boolean(dto.isPremium);
+    if (dto.isPublished !== undefined) data.isPublished = Boolean(dto.isPublished);
     if (dto.labType !== undefined) data.labType = dto.labType?.trim() || null;
     if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
     if (dto.theoryBlocks !== undefined) {

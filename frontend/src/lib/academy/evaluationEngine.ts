@@ -421,6 +421,181 @@ export function resetAdminEvaluationConfig(storage?: StorageLike): AdminEvaluati
   return cloneDefaultConfig();
 }
 
+/**
+ * Hidrata AdminEvaluationConfig a partir de los valores públicos de PostgreSQL
+ * devueltos por GET /admin/settings/public (con fallback seguro si falta alguna clave).
+ */
+export function parseAdminEvaluationConfigFromPublicSettings(
+  values: Record<string, unknown> | null | undefined,
+  fallback?: AdminEvaluationConfig,
+): AdminEvaluationConfig {
+  const base = sanitizeAdminEvaluationConfig(fallback ?? DEFAULT_ADMIN_EVAL_CONFIG);
+  if (!values || typeof values !== 'object') {
+    return base;
+  }
+
+  const rawMaxScore = values['academy.maxScore'];
+  const rawPassing = values['academy.defaultPassingPercent'];
+  const rawPenalty = values['academy.wrongAnswerPenaltyPercent'];
+  const rawWeights = values['academy.phaseWeights'];
+  const rawRequireVideo = values['academy.requireVideoCompletion'];
+
+  let parsedWeights = base.phaseWeights;
+  if (typeof rawWeights === 'string') {
+    try {
+      const obj = JSON.parse(rawWeights);
+      if (obj && typeof obj === 'object') {
+        parsedWeights = obj as PhaseWeights;
+      }
+    } catch {
+      // Mantener fallback
+    }
+  } else if (rawWeights && typeof rawWeights === 'object') {
+    parsedWeights = rawWeights as PhaseWeights;
+  }
+
+  return sanitizeAdminEvaluationConfig({
+    maxScore: rawMaxScore !== undefined ? Number(rawMaxScore) : base.maxScore,
+    passingPercentage: rawPassing !== undefined ? Number(rawPassing) : base.passingPercentage,
+    wrongAnswerPenaltyPercent:
+      rawPenalty !== undefined ? Number(rawPenalty) : base.wrongAnswerPenaltyPercent,
+    phaseWeights: parsedWeights,
+    requireVideoWatch:
+      typeof rawRequireVideo === 'boolean'
+        ? rawRequireVideo
+        : rawRequireVideo !== undefined
+          ? String(rawRequireVideo) === 'true' || String(rawRequireVideo) === '1'
+          : base.requireVideoWatch,
+    lessonVideoOverrides: {},
+  });
+}
+
+/**
+ * Serializa AdminEvaluationConfig al formato de actualizaciones por lote
+ * esperado por PATCH /admin/settings en PostgreSQL.
+ */
+export function buildSystemSettingsUpdatesFromEvalConfig(
+  config: AdminEvaluationConfig,
+): Array<{ key: string; value: string | number | boolean }> {
+  const sanitized = sanitizeAdminEvaluationConfig(config);
+  return [
+    { key: 'academy.maxScore', value: sanitized.maxScore },
+    { key: 'academy.defaultPassingPercent', value: sanitized.passingPercentage },
+    { key: 'academy.wrongAnswerPenaltyPercent', value: sanitized.wrongAnswerPenaltyPercent },
+    { key: 'academy.phaseWeights', value: JSON.stringify(sanitized.phaseWeights) },
+    { key: 'academy.requireVideoCompletion', value: sanitized.requireVideoWatch !== false },
+  ];
+}
+
+// -----------------------------------------------------------------------------
+// 3B. PERSISTENCIA DE FLUJO EN SESSIONSTORAGE (RETORNO DESDE TALLER VIRTUAL)
+// -----------------------------------------------------------------------------
+
+export const LESSON_FLOW_SESSION_PREFIX = 'magia_lesson_flow_v1:';
+
+export interface LessonFlowSessionSnapshot {
+  activeTab: 'theory' | 'lab' | 'quiz' | 'workshop' | 'video' | 'summary' | 'finished';
+  step1Session?: Step1SessionState | null;
+  labCompleted?: boolean;
+  quizPassed?: boolean;
+  workshopCompleted?: boolean;
+  workshopChecklist?: number[];
+  videoCompleted?: boolean;
+  lastScore?: number;
+  updatedAt: number;
+}
+
+function resolveDefaultSessionStorage(): StorageLike | null {
+  try {
+    const g = globalThis as { sessionStorage?: StorageLike };
+    if (
+      g &&
+      g.sessionStorage &&
+      typeof g.sessionStorage.getItem === 'function' &&
+      typeof g.sessionStorage.setItem === 'function' &&
+      typeof g.sessionStorage.removeItem === 'function'
+    ) {
+      return g.sessionStorage;
+    }
+  } catch {
+    // Entorno sin sessionStorage
+  }
+  return null;
+}
+
+export function buildLessonFlowSessionKey(courseId: string, lessonId: string): string {
+  return `${LESSON_FLOW_SESSION_PREFIX}${courseId}:${lessonId}`;
+}
+
+export function saveLessonFlowSnapshot(
+  courseId: string,
+  lessonId: string,
+  snapshot: Omit<LessonFlowSessionSnapshot, 'updatedAt'>,
+  storage?: StorageLike,
+): void {
+  if (!courseId || !lessonId) return;
+  const target = storage ?? resolveDefaultSessionStorage();
+  if (!target) return;
+  try {
+    const payload: LessonFlowSessionSnapshot = {
+      ...snapshot,
+      updatedAt: Date.now(),
+    };
+    target.setItem(buildLessonFlowSessionKey(courseId, lessonId), JSON.stringify(payload));
+  } catch {
+    // Ignorar errores de cuota
+  }
+}
+
+export function loadLessonFlowSnapshot(
+  courseId: string,
+  lessonId: string,
+  storage?: StorageLike,
+): LessonFlowSessionSnapshot | null {
+  if (!courseId || !lessonId) return null;
+  const target = storage ?? resolveDefaultSessionStorage();
+  if (!target) return null;
+  try {
+    const raw = target.getItem(buildLessonFlowSessionKey(courseId, lessonId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LessonFlowSessionSnapshot>;
+    const validTabs = new Set(['theory', 'lab', 'quiz', 'workshop', 'video', 'summary', 'finished']);
+    if (!parsed || typeof parsed !== 'object' || !parsed.activeTab || !validTabs.has(parsed.activeTab)) {
+      return null;
+    }
+    return {
+      activeTab: parsed.activeTab,
+      step1Session: parsed.step1Session ?? null,
+      labCompleted: Boolean(parsed.labCompleted),
+      quizPassed: Boolean(parsed.quizPassed),
+      workshopCompleted: Boolean(parsed.workshopCompleted),
+      workshopChecklist: Array.isArray(parsed.workshopChecklist)
+        ? parsed.workshopChecklist.filter((n) => typeof n === 'number')
+        : [],
+      videoCompleted: Boolean(parsed.videoCompleted),
+      lastScore: typeof parsed.lastScore === 'number' ? parsed.lastScore : 0,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearLessonFlowSnapshot(
+  courseId: string,
+  lessonId: string,
+  storage?: StorageLike,
+): void {
+  if (!courseId || !lessonId) return;
+  const target = storage ?? resolveDefaultSessionStorage();
+  if (!target) return;
+  try {
+    target.removeItem(buildLessonFlowSessionKey(courseId, lessonId));
+  } catch {
+    // Ignorar
+  }
+}
+
 // -----------------------------------------------------------------------------
 // 4. BANCO DE PREGUNTAS EXPLÍCITAS + GENERADOR AUTOMÁTICO COHERENTE
 // -----------------------------------------------------------------------------
@@ -1651,6 +1826,58 @@ export function isMicrocontrollerLesson(lesson: MicrocontrollerLessonLike | null
   return MICROCONTROLLER_LESSON_REGEX.test(haystack);
 }
 
+const IDE_BUTTON_KEYWORDS_REGEX =
+  /(?:^|[^a-z0-9])(microcontrolador(?:es)?|mcu|esp32|esp8266|esp-[a-z0-9]*|arduino|stm32|rp2040|micro:bit|blockly|firmware|gpio|iot|mqtt|ble|programacion|codigo)(?=$|[^a-z0-9])/i;
+
+export interface IdeButtonLessonLike extends MicrocontrollerLessonLike {
+  labType?: string | null;
+  theoryBlocks?: string[];
+  labTool?: {
+    name?: string;
+    instructions?: string;
+    blockMission?: unknown;
+    url?: string;
+  } | null;
+}
+
+export interface IdeButtonCourseLike {
+  id?: string;
+  title?: string;
+}
+
+/**
+ * Determina si en la pantalla de cierre ("¡Lección Aprobada!") debe mostrarse
+ * el botón "Hacerlo Real en el IDE (Bloques + Código) →".
+ * Devuelve true únicamente para lecciones relacionadas con microcontroladores,
+ * módulos ESP, IoT o programación, y false para electrónica básica/analógica/discreta
+ * (como Ley de Ohm, Código de Colores de Resistencias, Serie/Paralelo, Multímetro, Diodos/Transistores/Relés).
+ */
+export function shouldShowIdeButton(
+  lesson: IdeButtonLessonLike | null | undefined,
+  course?: IdeButtonCourseLike | null,
+): boolean {
+  if (!lesson) return false;
+  if (lesson.id === 'eb-0') return false;
+  if (lesson.labTool?.blockMission) return true;
+  const toolUrl = (lesson.labTool?.url || '').trim();
+  if (/^\/(blocks|code|hardware)\b/i.test(toolUrl)) return true;
+
+  const rawText = [
+    lesson.title || '',
+    lesson.summary || '',
+    ...(Array.isArray(lesson.theoryBlocks) ? lesson.theoryBlocks : []),
+    lesson.labType || '',
+    lesson.labTool?.name || '',
+    lesson.labTool?.instructions || '',
+    course?.title || '',
+  ].join(' ');
+
+  // Normalizar (sin tildes, minúsculas) y excluir la frase "codigo de colores"
+  // para evitar falsos positivos en "Código de Colores de Resistencias".
+  const normalized = normalizeText(rawText).replace(/\bcodigo\s+de\s+colores\b/g, ' ');
+  return IDE_BUTTON_KEYWORDS_REGEX.test(normalized);
+}
+
 export interface LessonNavigationGates {
   currentCardQuizSolved: boolean;
   step1Approved: boolean;
@@ -2040,24 +2267,18 @@ export function parseVideoSource(rawSource?: string | null): ParsedVideoSource {
 
 /**
  * Resuelve la fuente de video de práctica real para una lección.
- * Prioridad: override de Admin en localStorage -> videoUrl de la lección -> video demo 10s en la primera lección.
+ * Fuente única de verdad: `lessonVideoUrl` en PostgreSQL (`Lesson.videoUrl`),
+ * con fallback al video de prueba local `/videos/demo-practica-10s.mp4` en la primera lección.
  */
 export function resolveLessonPracticeVideoSource(params: {
   lessonKey?: string;
   lessonId?: string;
   lessonIndex?: number;
   lessonVideoUrl?: string | null;
-  config: AdminEvaluationConfig;
+  config?: AdminEvaluationConfig;
 }): string {
-  const { lessonKey, lessonId, lessonIndex, lessonVideoUrl, config } = params;
-  const overrides = config.lessonVideoOverrides || {};
+  const { lessonId, lessonIndex, lessonVideoUrl } = params;
 
-  if (lessonKey && Object.prototype.hasOwnProperty.call(overrides, lessonKey)) {
-    return overrides[lessonKey];
-  }
-  if (lessonId && Object.prototype.hasOwnProperty.call(overrides, lessonId)) {
-    return overrides[lessonId];
-  }
   if (lessonVideoUrl && lessonVideoUrl.trim()) {
     return lessonVideoUrl.trim();
   }

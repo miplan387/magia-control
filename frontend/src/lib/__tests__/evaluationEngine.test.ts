@@ -8,16 +8,20 @@ import {
   advanceToQuestionPhase,
   buildCelebrationHeadline,
   buildConceptLearningCards,
+  buildSystemSettingsUpdatesFromEvalConfig,
   buildVirtualWorkshopMerlinGuide,
   canAdvanceFromCard,
   canOpenVirtualWorkshop,
+  clearLessonFlowSnapshot,
   computeQuestionEarnedPoints,
   computeStep1EvaluationSummary,
   createStep1Session,
   formatVirtualWorkshopLabel,
   isMicrocontrollerLesson,
   loadAdminEvaluationConfig,
+  loadLessonFlowSnapshot,
   markCardLabVerified,
+  parseAdminEvaluationConfigFromPublicSettings,
   parseVideoSource,
   resetAdminEvaluationConfig,
   resolveLearningFlowGuide,
@@ -28,8 +32,10 @@ import {
   resolveVirtualBadge,
   restartStep1Session,
   saveAdminEvaluationConfig,
+  saveLessonFlowSnapshot,
   selectReviewCard,
   shouldShowAiFirmwarePracticeCard,
+  shouldShowIdeButton,
   submitConceptAnswer,
   validatePhaseWeights,
 } from '../academy/evaluationEngine';
@@ -1289,8 +1295,294 @@ export function runAcademyEvaluationEngineTests(): { passed: number; total: numb
     passed++;
   }
 
-  console.log(`\nResultado Academy Evaluation Engine Tests: ${passed}/14 pruebas aprobadas.`);
-  return { passed, total: 14 };
+  // ===========================================================================
+  // TEST 15: Reglas de evaluación en PostgreSQL (SystemSetting), video único BD, CMS Cursos y sessionStorage Paso 4
+  // ===========================================================================
+  {
+    // 1) Hidratación desde GET /admin/settings/public y serialización a PATCH /admin/settings
+    const hydrated = parseAdminEvaluationConfigFromPublicSettings({
+      'academy.maxScore': 20,
+      'academy.defaultPassingPercent': 75,
+      'academy.wrongAnswerPenaltyPercent': 15,
+      'academy.phaseWeights': { concepts: 50, lab: 25, challengeIde: 25 },
+      'academy.requireVideoCompletion': false,
+    });
+    assertEqual(hydrated.maxScore, 20, 'Hidrata academy.maxScore = 20 desde PostgreSQL');
+    assertEqual(hydrated.passingPercentage, 75, 'Hidrata academy.defaultPassingPercent = 75');
+    assertEqual(hydrated.wrongAnswerPenaltyPercent, 15, 'Hidrata academy.wrongAnswerPenaltyPercent = 15');
+    assertEqual(hydrated.phaseWeights.concepts, 50, 'Hidrata phaseWeights.concepts = 50');
+    assertEqual(hydrated.requireVideoWatch, false, 'Hidrata academy.requireVideoCompletion = false');
+
+    // Si los pesos del servidor no suman 100%, mantiene fallback seguro que sí suma 100%
+    const badWeights = parseAdminEvaluationConfigFromPublicSettings({
+      'academy.phaseWeights': { concepts: 50, lab: 50, challengeIde: 50 },
+    });
+    assertEqual(
+      validatePhaseWeights(badWeights.phaseWeights).valid,
+      true,
+      'Rechaza pesos inválidos (!= 100%) y conserva suma exacta 100%',
+    );
+
+    const patchUpdates = buildSystemSettingsUpdatesFromEvalConfig(hydrated);
+    assertEqual(patchUpdates.length, 5, 'Serializa exactamente las 5 claves globales de SystemSetting');
+    assert(
+      patchUpdates.some((u) => u.key === 'academy.requireVideoCompletion' && u.value === false),
+      'Incluye academy.requireVideoCompletion en el payload de PATCH /admin/settings',
+    );
+
+    // 2) Fuente única de video en PostgreSQL (Lesson.videoUrl) + demo local 10s en primera lección
+    const dbVideo = resolveLessonPracticeVideoSource({
+      lessonId: 'eb-3',
+      lessonIndex: 2,
+      lessonVideoUrl: 'https://youtu.be/dQw4w9WgXcQ',
+      config: hydrated,
+    });
+    assertEqual(dbVideo, 'https://youtu.be/dQw4w9WgXcQ', 'Lee la URL de video directamente desde Lesson.videoUrl de BD');
+
+    // 3) Persistencia de Paso 4 en sessionStorage al volver del Taller Virtual y limpieza al completar Paso 6
+    const memSession = new Map<string, string>();
+    const sessionStore = {
+      getItem: (k: string) => memSession.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memSession.set(k, v);
+      },
+      removeItem: (k: string) => {
+        memSession.delete(k);
+      },
+    };
+    saveLessonFlowSnapshot(
+      'electronica-basica',
+      'eb-1',
+      {
+        activeTab: 'workshop',
+        labCompleted: true,
+        quizPassed: true,
+        workshopCompleted: true,
+        workshopChecklist: [0, 1, 2],
+        videoCompleted: false,
+        lastScore: 95,
+      },
+      sessionStore,
+    );
+    const restored = loadLessonFlowSnapshot('electronica-basica', 'eb-1', sessionStore);
+    assert(restored !== null, 'Restaura snapshot de sessionStorage al volver del Taller Virtual');
+    assertEqual(restored?.activeTab, 'workshop', 'Retoma exactamente en el Paso 4 (workshop)');
+    assertEqual(restored?.workshopCompleted, true, 'Conserva workshopCompleted=true para avanzar al Paso 5');
+    assertEqual(restored?.lastScore, 95, 'Conserva lastScore del reto');
+
+    clearLessonFlowSnapshot('electronica-basica', 'eb-1', sessionStore);
+    assertEqual(
+      loadLessonFlowSnapshot('electronica-basica', 'eb-1', sessionStore),
+      null,
+      'Limpia sessionStorage al completar el Paso 6',
+    );
+
+    // 4) Verificación estructural: AdminEvaluationConfigModal sin override local, CMS Cursos con filtro/reordenar/borrador
+    const nodeProc = (globalThis as { process?: NodeProcessLike }).process;
+    if (typeof require === 'function' && nodeProc?.cwd) {
+      const fsMod = require('fs') as { readFileSync: (p: string, enc: string) => string };
+      const pathMod = require('path') as { resolve: (...args: string[]) => string };
+
+      const evalModalSrc = fsMod.readFileSync(
+        pathMod.resolve(nodeProc.cwd(), 'src/components/academy/AdminEvaluationConfigModal.tsx'),
+        'utf8',
+      );
+      assert(
+        !evalModalSrc.includes('lessonVideoInput'),
+        'AdminEvaluationConfigModal ya NO tiene override temporal de URL de video en localStorage',
+      );
+      assert(
+        evalModalSrc.includes('Guardar en PostgreSQL'),
+        'AdminEvaluationConfigModal guarda reglas globales en PostgreSQL',
+      );
+
+      const adminDashSrc = fsMod.readFileSync(
+        pathMod.resolve(nodeProc.cwd(), 'src/pages/AdminDashboard.tsx'),
+        'utf8',
+      );
+      assert(
+        adminDashSrc.includes('CMS_LEVEL_FILTERS') &&
+          adminDashSrc.includes('Editar Curso') &&
+          adminDashSrc.includes('Editar Lección') &&
+          adminDashSrc.includes('adminReorderLessons') &&
+          adminDashSrc.includes('AdminLessonManagerModal'),
+        'AdminDashboard Pestaña 5 incluye filtro por nivel, Editar Curso, Editar Lección, reordenamiento y Borrador/Publicado',
+      );
+    }
+
+    console.log('PASS: Test 15 — SystemSetting PostgreSQL, video único BD, CMS Cursos por nivel y sessionStorage Paso 4');
+    passed++;
+  }
+
+  // ===========================================================================
+  // TEST 16: Visibilidad condicional de "Hacerlo Real en el IDE" (shouldShowIdeButton)
+  // ===========================================================================
+  {
+    const basicCourse = { id: 'electronica-basica', title: 'Electrónica Básica y Aplicada' };
+    const mcuCourse = { id: 'robotica-microcontroladores', title: 'Robótica y Microcontroladores (ESP32, Arduino y STM32)' };
+    const iotCourse = { id: 'iot-agro-inteligente', title: 'Hogar Inteligente y Agropecuaria Tech' };
+
+    // Casos FALSE: lección introductoria eb-0 y electrónica básica / analógica / discreta
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'eb-0',
+          title: '¿Qué es la Electrónica?',
+          summary: 'La electrónica es la rama de la ciencia y la ingeniería que estudia y controla el flujo de electrones.',
+          theoryBlocks: ['Analógica, Digital, de Potencia y Sistemas Embebidos/IoT.'],
+        },
+        basicCourse,
+      ),
+      false,
+      'Oculta botón IDE en la lección introductoria eb-0 ("¿Qué es la Electrónica?")',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'eb-1',
+          title: 'Circuito Cerrado, Voltaje, Corriente y Ley de Ohm',
+          summary: 'Aprende cómo fluye la corriente en un circuito básico con batería, resistencia y LED.',
+          theoryBlocks: ['La Ley de Ohm relaciona voltaje, corriente y resistencia: V = I * R.'],
+          labType: 'closed-circuit',
+        },
+        basicCourse,
+      ),
+      false,
+      'Oculta botón IDE en Ley de Ohm',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'eb-2',
+          title: 'Código de Colores de Resistencias y Potencia (Ley de Joule)',
+          summary: 'Lee las bandas del código de colores y calcula la potencia disipada.',
+          theoryBlocks: ['Usa el código de colores EIA para identificar el valor en ohmios.'],
+          labType: 'resistor-color',
+        },
+        basicCourse,
+      ),
+      false,
+      'Oculta botón IDE en Código de Colores de Resistencias (sin falso positivo por "código")',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'eb-3',
+          title: 'Circuitos en Serie, Paralelo y Divisor de Voltaje',
+          summary: 'Calcula resistencias equivalentes y caídas de tensión.',
+          labType: 'series-parallel',
+        },
+        basicCourse,
+      ),
+      false,
+      'Oculta botón IDE en Serie y Paralelo',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'eb-4',
+          title: 'Uso Profesional del Multímetro y Protoboard',
+          summary: 'Mide voltaje, corriente y continuidad de forma segura.',
+          labType: 'multimeter',
+        },
+        basicCourse,
+      ),
+      false,
+      'Oculta botón IDE en Multímetro y Protoboard',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'eb-5',
+          title: 'Diodos, Transistores como Interruptor y Relés',
+          summary: 'Controla cargas con NPN y relés electromecánicos.',
+          labType: 'transistor-relay',
+        },
+        basicCourse,
+      ),
+      false,
+      'Oculta botón IDE en Diodos, Transistores y Relés',
+    );
+
+    // Casos TRUE: microcontroladores, ESP, Arduino, IoT, programación
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'eb-9',
+          title: 'Introducción a Microcontroladores y Editor de Bloques (ESP32 / ESP8266)',
+          summary: 'Programa salidas GPIO en tu ESP32.',
+        },
+        basicCourse,
+      ),
+      true,
+      'Muestra botón IDE en lección de ESP32 / Microcontroladores',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'rm-1',
+          title: 'Tu Primer Programa: Setup, Loop y GPIO',
+          summary: 'Controla pines digitales con Arduino y STM32.',
+        },
+        mcuCourse,
+      ),
+      true,
+      'Muestra botón IDE en lección de Arduino / Robótica MCU',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'iot-1',
+          title: 'Control Bidireccional por WebSockets y BLE',
+          summary: 'Telemetría IoT con MQTT y firmware para ESP-32.',
+        },
+        iotCourse,
+      ),
+      true,
+      'Muestra botón IDE en lección de IoT / MQTT / BLE',
+    );
+    assertEqual(
+      shouldShowIdeButton(
+        {
+          id: 'rp-1',
+          title: 'Lógica con RP2040 y micro:bit',
+          summary: 'Programación por bloques con Blockly y código.',
+        },
+        basicCourse,
+      ),
+      true,
+      'Muestra botón IDE en lección de RP2040 / micro:bit / Blockly / Programación',
+    );
+
+    // Verificación estructural en LessonPlayerPage.tsx
+    const nodeProc = (globalThis as { process?: NodeProcessLike }).process;
+    if (typeof require === 'function' && nodeProc?.cwd) {
+      const fsMod = require('fs') as { readFileSync: (p: string, enc: string) => string };
+      const pathMod = require('path') as { resolve: (...args: string[]) => string };
+
+      const lessonSrc = fsMod.readFileSync(
+        pathMod.resolve(nodeProc.cwd(), 'src/pages/LessonPlayerPage.tsx'),
+        'utf8',
+      );
+      const finishedStart = lessonSrc.indexOf("activeTab === 'finished'");
+      const finishedSection = lessonSrc.slice(finishedStart);
+      assert(
+        finishedSection.includes('shouldShowIdeButton(lesson, course)'),
+        'Pantalla "¡Lección Aprobada!" condiciona el botón IDE usando shouldShowIdeButton(lesson, course)',
+      );
+      assert(
+        lessonSrc.includes("lesson.id === 'eb-0'") &&
+          lessonSrc.includes('Introducción al Curso · Video de Apertura'),
+        'LessonPlayerPage muestra el bloque de concepto y video de apertura en Paso 1 para eb-0',
+      );
+    }
+
+    console.log('PASS: Test 16 — Visibilidad condicional del botón IDE en "¡Lección Aprobada!" (shouldShowIdeButton)');
+    passed++;
+  }
+
+  console.log(`\nResultado Academy Evaluation Engine Tests: ${passed}/16 pruebas aprobadas.`);
+  return { passed, total: 16 };
 }
 
 const nodeProcess = (globalThis as { process?: NodeProcessLike }).process;

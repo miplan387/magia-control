@@ -224,11 +224,11 @@ test('AcademyService: completado de lección con XP y gestión de aulas por cód
   const academy = new AcademyService(prisma);
   const completed = await academy.completeLesson('student-1', {
     courseId: 'electronica-basica',
-    lessonId: 'eb-1',
+    lessonId: 'eb-0',
     score: 100,
   });
-  assert.equal(completed.xpAwarded, 60);
-  assert.equal(savedXp, 60);
+  assert.equal(completed.xpAwarded, 50);
+  assert.equal(savedXp, 50);
 
   const cls = await academy.createClassroom('teacher-1', 'Robótica 3A', 'Secundaria');
   assert.match(cls.code, /^MAGIA-[A-Z0-9]{4}$/);
@@ -391,9 +391,11 @@ test('AcademyService (Fases 1-4): Ficha StudentProfile, bloqueo secuencial (<70%
 
   const academy = new AcademyService(prisma);
 
-  // Verificar que el curso principal ahora tiene 16 lecciones progresivas (incluyendo Tutorial + 4 Prácticas Guiadas de Bloques)
+  // Verificar que el curso principal ahora tiene 17 lecciones progresivas (eb-0 intro + 16 lecciones)
   const ebCourse = await academy.getCourseById('electronica-basica');
-  assert.equal(ebCourse.lessons.length, 16, 'Electrónica Básica debe tener 16 lecciones');
+  assert.equal(ebCourse.lessons.length, 17, 'Electrónica Básica debe tener 17 lecciones');
+  assert.equal(ebCourse.lessons[0].id, 'eb-0', 'Lección 1 debe ser eb-0 (¿Qué es la Electrónica?)');
+  assert.equal(ebCourse.lessons[1].id, 'eb-1', 'Lección 2 debe ser eb-1 (Ley de Ohm)');
   assert.ok(ebCourse.lessons.some((l) => l.id === 'eb-blocks-1' && l.labTool?.blockMission));
   assert.ok(ebCourse.lessons.some((l) => l.id === 'eb-blocks-4' && l.labTool?.blockMission));
   const rmCourse = await academy.getCourseById('robotica-microcontroladores');
@@ -423,10 +425,10 @@ test('AcademyService (Fases 1-4): Ficha StudentProfile, bloqueo secuencial (<70%
   const teacherRead = await academy.getStudentProfile('teacher-1', 'user', 'student-1');
   assert.equal(teacherRead.nationalId, 'V-31456789');
 
-  // (b) Bloqueo de Lección 2 si Lección 1 no está aprobada con >= 70%
+  // (b) Bloqueo de Lección 2 (eb-1) si Lección 1 (eb-0) no está aprobada con >= 70%
   const failedL1 = await academy.completeLesson('student-1', {
     courseId: 'electronica-basica',
-    lessonId: 'eb-1',
+    lessonId: 'eb-0',
     score: 50,
   });
   assert.equal(failedL1.passed, false);
@@ -436,27 +438,27 @@ test('AcademyService (Fases 1-4): Ficha StudentProfile, bloqueo secuencial (<70%
     () =>
       academy.completeLesson('student-1', {
         courseId: 'electronica-basica',
-        lessonId: 'eb-2',
+        lessonId: 'eb-1',
         score: 100,
       }),
     /Lección bloqueada/,
   );
 
-  // (c) Aprobar Lección 1 con 100% -> desbloquea Lección 2 + otorga insignias FIRST_SPARK y PERFECT_SCORE
+  // (c) Aprobar Lección 1 (eb-0) con 100% -> desbloquea Lección 2 (eb-1) + otorga insignias FIRST_SPARK y PERFECT_SCORE
   const passedL1 = await academy.completeLesson('student-1', {
     courseId: 'electronica-basica',
-    lessonId: 'eb-1',
+    lessonId: 'eb-0',
     score: 100,
   });
   assert.equal(passedL1.passed, true);
-  assert.equal(passedL1.xpAwarded, 60);
+  assert.equal(passedL1.xpAwarded, 50);
   assert.ok(passedL1.newBadges.some((b) => b.id === 'FIRST_SPARK'));
   assert.ok(passedL1.newBadges.some((b) => b.id === 'PERFECT_SCORE'));
 
-  // Ahora Lección 2 sí se puede completar
+  // Ahora Lección 2 (eb-1) sí se puede completar
   const passedL2 = await academy.completeLesson('student-1', {
     courseId: 'electronica-basica',
-    lessonId: 'eb-2',
+    lessonId: 'eb-1',
     score: 85,
   });
   assert.equal(passedL2.passed, true);
@@ -473,7 +475,7 @@ test('AcademyService (Fases 1-4): Ficha StudentProfile, bloqueo secuencial (<70%
   assert.equal(teacherView.length, 1);
   assert.equal(teacherView[0].students[0].nationalId, 'V-31456789');
   assert.equal(teacherView[0].students[0].approvedLessons, 2);
-  assert.equal(teacherView[0].students[0].totalLessons, 16);
+  assert.equal(teacherView[0].students[0].totalLessons, 17);
 
   await assert.rejects(
     () => academy.getTeacherStudents('other-teacher', 'user', cls.id),
@@ -680,10 +682,10 @@ test('AcademyService (Rutas Temáticas Cortas + Bloqueo Secuencial + Laboratorio
     assert.equal(course.audience, 'student');
   }
 
-  // Electrónica Básica ahora incluye 16 lecciones (con Tutorial + 4 Prácticas Guiadas de Bloques)
+  // Electrónica Básica ahora incluye 17 lecciones (eb-0 intro + 16 lecciones)
   const eb = catalog.find((c) => c.id === 'electronica-basica');
   assert.ok(eb);
-  assert.equal(eb.lessons.length, 16);
+  assert.equal(eb.lessons.length, 17);
 
   // Bloqueo secuencial en nueva ruta: mjl-2 bloqueada antes de aprobar mjl-1
   await assert.rejects(
@@ -872,7 +874,7 @@ test('SystemSettingsService + RBAC (403 user / 200 admin), normalización segura
 
   const attempt75 = await academy.completeLesson('dyn-student', {
     courseId: 'electronica-basica',
-    lessonId: 'eb-1',
+    lessonId: 'eb-0',
     score: 75,
   });
   assert.equal(attempt75.passed, false, 'Con umbral dinámico en 80%, un 75% NO debe aprobar');
@@ -880,7 +882,7 @@ test('SystemSettingsService + RBAC (403 user / 200 admin), normalización segura
 
   const attempt85 = await academy.completeLesson('dyn-student', {
     courseId: 'electronica-basica',
-    lessonId: 'eb-1',
+    lessonId: 'eb-0',
     score: 85,
   });
   assert.equal(attempt85.passed, true, 'Con umbral dinámico en 80%, un 85% SÍ debe aprobar');

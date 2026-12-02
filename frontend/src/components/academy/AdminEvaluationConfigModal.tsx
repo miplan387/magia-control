@@ -24,7 +24,6 @@ import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import {
   DEFAULT_ADMIN_EVAL_CONFIG,
-  DEMO_PRACTICE_VIDEO_URL,
   sanitizeAdminEvaluationConfig,
   validatePhaseWeights,
 } from '../../lib/academy/evaluationEngine';
@@ -33,20 +32,16 @@ import type { AdminEvaluationConfig } from '../../lib/academy/evaluationEngine';
 export interface AdminEvaluationConfigModalProps {
   open: boolean;
   config: AdminEvaluationConfig;
-  currentLessonKey?: string;
-  currentLessonTitle?: string;
-  currentLessonVideoSource?: string;
+  saving?: boolean;
   onClose: () => void;
-  onSave: (next: AdminEvaluationConfig) => void;
-  onResetDefaults: () => void;
+  onSave: (next: AdminEvaluationConfig) => void | Promise<void>;
+  onResetDefaults: () => void | Promise<void>;
 }
 
 export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProps> = ({
   open,
   config,
-  currentLessonKey,
-  currentLessonTitle,
-  currentLessonVideoSource,
+  saving = false,
   onClose,
   onSave,
   onResetDefaults,
@@ -68,7 +63,6 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
   const [requireVideoWatch, setRequireVideoWatch] = useState<boolean>(
     config.requireVideoWatch !== false,
   );
-  const [lessonVideoInput, setLessonVideoInput] = useState<string>(currentLessonVideoSource || '');
 
   useEffect(() => {
     if (!open) return;
@@ -79,8 +73,7 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
     setLabWeight(String(config.phaseWeights.lab));
     setChallengeWeight(String(config.phaseWeights.challengeIde));
     setRequireVideoWatch(config.requireVideoWatch !== false);
-    setLessonVideoInput(currentLessonVideoSource || '');
-  }, [open, config, currentLessonVideoSource]);
+  }, [open, config]);
 
   const parsedMaxScore = Number(maxScore);
   const parsedPassing = Number(passingPercentage);
@@ -109,20 +102,16 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
   const canSave = isMaxScoreValid && isPassingValid && isPenaltyValid && weightsCheck.valid;
 
   const handleSave = () => {
-    if (!canSave) return;
-    const nextOverrides: Record<string, string> = { ...(config.lessonVideoOverrides || {}) };
-    if (currentLessonKey) {
-      nextOverrides[currentLessonKey] = lessonVideoInput.trim();
-    }
+    if (!canSave || saving) return;
     const sanitized = sanitizeAdminEvaluationConfig({
       maxScore: parsedMaxScore,
       passingPercentage: parsedPassing,
       wrongAnswerPenaltyPercent: parsedPenalty,
       phaseWeights: parsedWeights,
       requireVideoWatch,
-      lessonVideoOverrides: nextOverrides,
+      lessonVideoOverrides: {},
     });
-    onSave(sanitized);
+    void onSave(sanitized);
   };
 
   const handleReset = () => {
@@ -133,8 +122,7 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
     setLabWeight(String(DEFAULT_ADMIN_EVAL_CONFIG.phaseWeights.lab));
     setChallengeWeight(String(DEFAULT_ADMIN_EVAL_CONFIG.phaseWeights.challengeIde));
     setRequireVideoWatch(true);
-    setLessonVideoInput('');
-    onResetDefaults();
+    void onResetDefaults();
   };
 
   return (
@@ -339,39 +327,14 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
 
         <Divider />
 
-        {/* Configuración de Video de Práctica Real (YouTube o local MP4/WebM) */}
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-              <OndemandVideoRoundedIcon color="primary" fontSize="small" />
-              <Typography variant="subtitle2" fontWeight={800}>
-                Video de Práctica Real (Paso 2 · Laboratorio)
-              </Typography>
-            </Box>
-            <Button
-              size="small"
-              variant="outlined"
-              color="secondary"
-              onClick={() => setLessonVideoInput(DEMO_PRACTICE_VIDEO_URL)}
-              sx={{ fontWeight: 700, py: 0.25 }}
-            >
-              Usar video de prueba (10s)
-            </Button>
+        {/* Regla global de obligatoriedad de video (Paso 5) — URL administrada en PostgreSQL */}
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <OndemandVideoRoundedIcon color="primary" fontSize="small" />
+            <Typography variant="subtitle2" fontWeight={800}>
+              Política Global de Video Real (Paso 5 · PostgreSQL)
+            </Typography>
           </Box>
-
-          <TextField
-            fullWidth
-            size="small"
-            label={
-              currentLessonTitle
-                ? `Enlace/ID de YouTube o ruta local (${currentLessonTitle.slice(0, 32)})`
-                : 'Enlace/ID de YouTube o ruta de video local'
-            }
-            placeholder="Ej. https://youtu.be/... o /videos/demo-practica-10s.mp4"
-            value={lessonVideoInput}
-            onChange={(e) => setLessonVideoInput(e.target.value)}
-            helperText="Deja vacío si esta lección no requiere video. Soporta YouTube, youtu.be, Shorts y archivos locales .mp4/.webm."
-          />
 
           <FormControlLabel
             control={
@@ -383,10 +346,14 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
             }
             label={
               <Typography variant="body2" fontWeight={700}>
-                Exigir ver el video (mín. 80%) para avanzar al Paso 3
+                Exigir visualización de video real para desbloquear el Resumen (Paso 6)
               </Typography>
             }
           />
+
+          <Alert severity="info" sx={{ borderRadius: 2.5, py: 0.25 }}>
+            Estas reglas se guardan en <strong>PostgreSQL (SystemSetting)</strong> para todos los estudiantes. Para asignar o cambiar el video de una lección específica, usa <strong>"Editar Lección"</strong> o el <strong>Panel Admin (/admin)</strong>.
+          </Alert>
         </Box>
       </DialogContent>
 
@@ -395,6 +362,7 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
           size="small"
           color="inherit"
           startIcon={<RestartAltRoundedIcon />}
+          disabled={saving}
           onClick={handleReset}
           sx={{ fontWeight: 700 }}
         >
@@ -402,18 +370,18 @@ export const AdminEvaluationConfigModal: React.FC<AdminEvaluationConfigModalProp
         </Button>
 
         <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button onClick={onClose} color="inherit" sx={{ fontWeight: 700 }}>
+          <Button onClick={onClose} color="inherit" disabled={saving} sx={{ fontWeight: 700 }}>
             Cancelar
           </Button>
           <Button
             variant="contained"
             color="primary"
             startIcon={<SaveRoundedIcon />}
-            disabled={!canSave}
+            disabled={!canSave || saving}
             onClick={handleSave}
             sx={{ fontWeight: 900, borderRadius: 2 }}
           >
-            Guardar configuración
+            {saving ? 'Guardando en BD...' : 'Guardar en PostgreSQL'}
           </Button>
         </Box>
       </DialogActions>

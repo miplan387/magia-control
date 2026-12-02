@@ -73,17 +73,69 @@ export interface CourseDefinition {
 export const ACADEMY_COURSES: CourseDefinition[] = [
   {
     id: 'electronica-basica',
-    title: 'Electrónica Básica y Aplicada (16 Lecciones)',
-    subtitle: 'Domina desde circuitos cerrados, Ley de Ohm y multímetro hasta tutorial completo + 4 prácticas guiadas en el Editor de Bloques (ESP32, ESP8266 OLED y Arduino), ADC, I2C y un proyecto integrador.',
+    title: 'Electrónica Básica y Aplicada (17 Lecciones)',
+    subtitle: 'Domina desde los fundamentos de la electrónica, circuitos cerrados, Ley de Ohm y multímetro hasta tutorial completo + 4 prácticas guiadas en el Editor de Bloques (ESP32, ESP8266 OLED y Arduino), ADC, I2C y un proyecto integrador.',
     audience: 'student',
     level: 'Principiante',
     ageRange: '8–18+ años',
     color: '#00F5D4',
     icon: 'bolt',
     estimatedHours: 18,
-    tags: ['16 Lecciones', 'Ley de Ohm', 'Editor de Bloques', 'ESP32 & ESP8266 OLED', 'HC-SR04', 'Servos', 'ERC'],
+    tags: ['17 Lecciones', 'Ley de Ohm', 'Editor de Bloques', 'ESP32 & ESP8266 OLED', 'HC-SR04', 'Servos', 'ERC'],
     recommendedMaterials: ['Protoboard 830 puntos', 'Kit resistencias 220Ω-10kΩ', 'LEDs 5mm', 'Multímetro digital', 'LDR y Termistor NTC', 'ESP32 DevKit v1'],
     lessons: [
+      {
+        id: 'eb-0',
+        title: '¿Qué es la Electrónica?',
+        summary: 'La electrónica es la rama de la ciencia y la ingeniería que estudia y controla el flujo de electrones a través de circuitos y semiconductores para procesar información, automatizar tareas y dar vida a los dispositivos que mueven el mundo moderno.',
+        durationMin: 5,
+        xpReward: 50,
+        isPremium: false,
+        videoUrl: '/videos/demo-practica-10s.mp4',
+        videoDuration: '00:10',
+        theoryBlocks: [
+          '¿Por qué es importante comprender la electrónica? Está presente en teléfonos, medicina, energía, transporte y automatización; entender cómo funciona te convierte de consumidor pasivo en creador de tecnología.',
+          '¿Qué proyectos reales puedes construir? Desde luces automáticas y alarmas hasta robots, drones, estaciones meteorológicas, sistemas de riego inteligente y dispositivos médicos de monitoreo.',
+          '¿Qué tipos de electrónica existen? Se divide principalmente en Electrónica Analógica (señales continuas), Digital (ceros y unos), de Potencia (control de motores y energía) y Sistemas Embebidos/IoT.',
+          '¿Qué materiales necesitas para empezar? Un protoboard, multímetro digital, cables Dupont, resistencias, LEDs, fuentes de 5V/9V y, más adelante, placas perforadas comerciales y soldador.',
+          '¿Por qué son importantes las matemáticas en la electrónica? Son tu regla de seguridad: permiten calcular valores exactos de voltaje, corriente y resistencia para que un circuito funcione bien y ningún componente se queme.',
+        ],
+        questions: [
+          {
+            id: 'eb-0-q1',
+            prompt: '¿Qué estudia y controla principalmente la electrónica?',
+            options: [
+              'Únicamente la mecánica de engranajes y poleas sin electricidad',
+              'El flujo de electrones en circuitos y semiconductores para procesar información y automatizar tareas',
+              'Solo el tendido de cables de alta tensión en ciudades',
+            ],
+            correctIndex: 1,
+            explanation: 'La electrónica controla con precisión el flujo de electrones mediante circuitos y semiconductores para dar inteligencia y automatización a los dispositivos.',
+          },
+          {
+            id: 'eb-0-q2',
+            prompt: '¿Cuáles son las ramas principales en las que se clasifica la electrónica?',
+            options: [
+              'Analógica, Digital, de Potencia y Sistemas Embebidos/IoT',
+              'Solo Analógica y Carpintería',
+              'Exclusivamente redes Wi-Fi y diseño gráfico',
+            ],
+            correctIndex: 0,
+            explanation: 'La electrónica abarca sistemas Analógicos, Digitales, de Potencia y Sistemas Embebidos/IoT según el tipo de señal y energía que procesan.',
+          },
+          {
+            id: 'eb-0-q3',
+            prompt: '¿Cuál es el papel práctico de las matemáticas en la electrónica?',
+            options: [
+              'No se usan en proyectos reales porque todo se conecta al azar',
+              'Solo sirven para decorar esquemas teóricos',
+              'Permiten calcular valores seguros de voltaje, corriente y resistencia para que el circuito funcione sin quemarse',
+            ],
+            correctIndex: 2,
+            explanation: 'Las matemáticas actúan como la regla de seguridad del diseñador: te permiten dimensionar cada componente antes de energizar el circuito.',
+          },
+        ],
+      },
       {
         id: 'eb-1',
         title: 'Circuito Cerrado, Voltaje, Corriente y Ley de Ohm',

@@ -1,0 +1,93 @@
+================================================================================
+MAGIA-CONTROL — RESUMEN DE CURSOS Y LECCIONES POR NIVEL
+Fuente: backend/src/academy/academy.catalog.ts
+================================================================================
+
+RESUMEN GENERAL
+--------------------------------------------------------------------------------
+- Total de cursos:     9
+- Total de lecciones:  41
+
+RESUMEN POR NIVEL
+--------------------------------------------------------------------------------
+1. Principiante :  3 cursos  |  22 lecciones  (53.7%)
+2. Intermedio   :  3 cursos  |  11 lecciones  (26.8%)
+3. Avanzado     :  2 cursos  |   6 lecciones  (14.6%)
+4. Docentes     :  1 curso   |   2 lecciones  ( 4.9%)
+--------------------------------------------------------------------------------
+   TOTAL        :  9 cursos  |  41 lecciones  (100.0%)
+
+
+DETALLE DE CURSOS Y LECCIONES POR NIVEL
+================================================================================
+
+[NIVEL: PRINCIPIANTE] — 3 cursos · 22 lecciones
+--------------------------------------------------------------------------------
+1) Electrónica Básica y Aplicada (16 Lecciones)  [id: electronica-basica] — 16 lecciones
+   1. eb-1        · Circuito Cerrado, Voltaje, Corriente y Ley de Ohm
+   2. eb-2        · Código de Colores de Resistencias y Potencia (Ley de Joule)
+   3. eb-3        · Circuitos en Serie, Paralelo y Divisor de Voltaje
+   4. eb-4        · Uso Profesional del Multímetro y Protoboard
+   5. eb-5        · Diodos, Transistores como Interruptor y Relés
+   6. eb-6        · Electrónica Digital y Osciloscopio (Señales PWM)
+   7. eb-7        · Sensores Analógicos (LDR Fotoresistencia y Termistor NTC)
+   8. eb-8        · Control de Motores DC y Puente H (Inversión de Giro y Velocidad)
+   9. eb-9        · Introducción a Microcontroladores y Tutorial del Editor de Bloques (ESP32 / ESP8266)
+  10. eb-blocks-1 · Práctica 1 (Bloques): Semáforo Peatonal con Pulsador y Lógica Condicional
+  11. eb-blocks-2 · Práctica 2 (Bloques): Radar Ultrasónico HC-SR04 con Alerta Sonora y Serial
+  12. eb-blocks-3 · Práctica 3 (Bloques): Estación Ambiental en Pantalla OLED (ESP8266 0.96" OLED / ESP32)
+  13. eb-blocks-4 · Práctica 4 (Bloques): Barrera Automática con Servomotor, Contador y Funciones
+  14. eb-10       · Entradas Analógicas (ADC) y Conversión de Señales del Mundo Real
+  15. eb-11       · Comunicaciones Digitales (UART Serial e I2C para Sensores Inteligentes)
+  16. eb-12       · Proyecto Integrador Final: Sistema Automatizado de Control Inteligente
+
+2) Taller 3D, Carcasas y Materiales Profesionales  [id: fabricacion-3d-materiales] — 2 lecciones
+   1. f3d-1 · Elegir Materiales: De Cartón a PLA, PETG y Acrílico
+   2. f3d-2 · Tolerancias y Cómo Pedir Impresión 3D Local
+
+3) Juegos, Sonido e Iluminación RGB  [id: maker-juegos-luz] — 4 lecciones
+   1. mjl-1 · Tu Primera Matriz LED 8×8 Interactiva
+   2. mjl-2 · Melodías Electrónicas con Buzzer y Frecuencias
+   3. mjl-3 · Colores RGB y Efectos NeoPixel
+   4. mjl-4 · Mini Consola de Reflejos y Secuencia Simón
+
+
+[NIVEL: INTERMEDIO] — 3 cursos · 11 lecciones
+--------------------------------------------------------------------------------
+4) Robótica y Microcontroladores (ESP32, Arduino y STM32)  [id: robotica-microcontroladores] — 3 lecciones
+   1. rm-1 · Tu Primer Programa: Setup, Loop y GPIO
+   2. rm-2 · Sensores Ultrasónicos y Evasión de Obstáculos
+   3. rm-3 · Programación No Bloqueante (millis()) e Ingeniería de Prompts Estructurados para Microcontroladores
+
+5) Hogar Inteligente y Agropecuaria Tech  [id: iot-agro-inteligente] — 4 lecciones
+   1. iai-1 · Sensores de Humedad de Suelo y Riego Automático
+   2. iai-2 · Control Climático con Histéresis (Banda Muerta)
+   3. iai-3 · Domótica Segura: Relés, Iluminación y Ahorro
+   4. iai-4 · Dashboard de Telemetría y Diagnóstico de Campo
+
+6) Robótica, Drones, Prótesis y Visión  [id: robotica-drones-vision] — 4 lecciones
+   1. rdv-1 · Prótesis Biónica Controlada por Señal EMG
+   2. rdv-2 · Estabilización de Drones con IMU y Control PID
+   3. rdv-3 · Visión por Computadora: Detección por Color HSV
+   4. rdv-4 · Cinemática Inversa y Calibración de Brazo 2-DOF
+
+
+[NIVEL: AVANZADO] — 2 cursos · 6 lecciones
+--------------------------------------------------------------------------------
+7) IoT, Automatización, Apps Smartphone y Electromedicina  [id: iot-automatizacion-electromedicina] — 2 lecciones
+   1. iot-1 · Control Bidireccional por WebSockets y BLE
+   2. iot-2 · Arquitectura IoT Industrial (MQTT / JSON / Watchdog) y Depuración Asistida por IA de Grado Producción
+
+8) Electromedicina y Automatización Industrial  [id: electromedicina-industria] — 4 lecciones
+   1. emi-1 · Adquisición de Señal ECG (Ondas PQRST) y Seguridad
+   2. emi-2 · Filtro Notch 60 Hz, Oximetría SpO₂ y Detección Lead-Off
+   3. emi-3 · Lazo Cerrado Industrial: Setpoint, PV y Sintonía PID
+   4. emi-4 · Diagnóstico de Fallas Lab-Volt: Saturación y Actuadores
+
+
+[NIVEL: DOCENTES] — 1 curso · 2 lecciones
+--------------------------------------------------------------------------------
+9) Certificación y Herramientas para Docentes STEAM  [id: academia-docentes] — 2 lecciones
+   1. doc-1 · Cómo Dictar Electrónica sin Quemar Presupuesto
+   2. doc-2 · Rúbrica Profesional para Ferias de Ciencia
+================================================================================

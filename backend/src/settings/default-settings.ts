@@ -73,6 +73,16 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingSeed[] = [
 
   // ACADEMY · Reglas Académicas
   {
+    key: 'academy.maxScore',
+    category: 'ACADEMY',
+    label: 'Escala de Puntaje Máximo de Evaluación',
+    description:
+      'Puntaje máximo de referencia en las evaluaciones de la Academia (ej. 20, 100 o 1000 puntos).',
+    valueType: 'NUMBER',
+    value: '100',
+    isPublic: true,
+  },
+  {
     key: 'academy.defaultPassingPercent',
     category: 'ACADEMY',
     label: 'Nota Mínima de Aprobación por Defecto (%)',
@@ -80,6 +90,36 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingSeed[] = [
       'Porcentaje mínimo requerido para aprobar una lección y desbloquear la siguiente cuando no existe un calendario institucional activo.',
     valueType: 'NUMBER',
     value: '70',
+    isPublic: true,
+  },
+  {
+    key: 'academy.wrongAnswerPenaltyPercent',
+    category: 'ACADEMY',
+    label: 'Penalización por Respuesta Incorrecta (%)',
+    description:
+      'Porcentaje descontado del valor de una pregunta por cada intento fallido en el Paso 1 (piso mínimo 0 pts).',
+    valueType: 'NUMBER',
+    value: '20',
+    isPublic: true,
+  },
+  {
+    key: 'academy.phaseWeights',
+    category: 'ACADEMY',
+    label: 'Distribución de Pesos por Fase (JSON = 100%)',
+    description:
+      'Distribución porcentual entre Conceptos, Laboratorio y Reto/IDE (debe sumar exactamente 100%).',
+    valueType: 'JSON',
+    value: '{"concepts":40,"lab":30,"challengeIde":30}',
+    isPublic: true,
+  },
+  {
+    key: 'academy.requireVideoCompletion',
+    category: 'ACADEMY',
+    label: 'Exigir Visualización de Video Real (Paso 5)',
+    description:
+      'Cuando está activo, el alumno debe completar la reproducción real del video asignado para desbloquear el Resumen y cierre.',
+    valueType: 'BOOLEAN',
+    value: 'true',
     isPublic: true,
   },
   {

@@ -32,6 +32,8 @@ import ScienceRoundedIcon from '@mui/icons-material/ScienceRounded';
 import QuizRoundedIcon from '@mui/icons-material/QuizRounded';
 import { academyApi } from '../../lib/api';
 import type { CourseLesson, LessonResourceItem } from '../../lib/api';
+import { DEMO_PRACTICE_VIDEO_URL, parseVideoSource } from '../../lib/academy/evaluationEngine';
+import { getYouTubeThumbnailUrl } from '../../lib/mediaHelpers';
 
 interface EditableQuestion {
   prompt: string;
@@ -94,6 +96,7 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
   const [durationMin, setDurationMin] = useState(6);
   const [xpReward, setXpReward] = useState(50);
   const [isPremium, setIsPremium] = useState(false);
+  const [isPublished, setIsPublished] = useState(true);
   const [theoryBlocks, setTheoryBlocks] = useState<string[]>(['']);
 
   // Multimedia y recursos extra (imágenes, videos, PDFs, simulaciones)
@@ -128,6 +131,7 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
       setDurationMin(lesson.durationMin || 6);
       setXpReward(lesson.xpReward || 50);
       setIsPremium(Boolean(lesson.isPremium));
+      setIsPublished(lesson.isPublished !== false);
       setTheoryBlocks(lesson.theoryBlocks?.length ? [...lesson.theoryBlocks] : ['']);
       setVideoUrl(lesson.videoUrl || '');
       setVideoDuration(lesson.videoDuration || '');
@@ -163,6 +167,7 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
       setDurationMin(6);
       setXpReward(50);
       setIsPremium(false);
+      setIsPublished(true);
       setTheoryBlocks(['']);
       setVideoUrl('');
       setVideoDuration('');
@@ -276,6 +281,7 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
       durationMin: Math.max(1, Number(durationMin) || 5),
       xpReward: Math.max(5, Number(xpReward) || 50),
       isPremium,
+      isPublished,
       labType: labType.trim() || null,
       videoUrl: videoUrl.trim() || null,
       videoDuration: videoDuration.trim() || null,
@@ -414,6 +420,10 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
                 control={<Switch checked={isPremium} onChange={(e) => setIsPremium(e.target.checked)} color="secondary" />}
                 label="Lección PRO (Premium)"
               />
+              <FormControlLabel
+                control={<Switch checked={isPublished} onChange={(e) => setIsPublished(e.target.checked)} color="success" />}
+                label={isPublished ? 'Publicado (visible)' : 'Borrador (oculto)'}
+              />
             </Box>
 
             <Divider />
@@ -460,18 +470,43 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
           </Box>
         )}
 
-        {modalTab === 'media' && (
+        {modalTab === 'media' && (() => {
+          const parsedVid = parseVideoSource(videoUrl);
+          return (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Typography variant="subtitle2" fontWeight={800} color="primary">
-              Video Principal y Guía Descargable
-            </Typography>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+              <Typography variant="subtitle2" fontWeight={800} color="primary">
+                Video Principal (Paso 5 · PostgreSQL) y Guía Descargable
+              </Typography>
+              <Button
+                size="small"
+                variant="outlined"
+                color="secondary"
+                onClick={() => {
+                  setVideoUrl(DEMO_PRACTICE_VIDEO_URL);
+                  if (!videoDuration) setVideoDuration('00:10');
+                }}
+                sx={{ fontWeight: 700 }}
+              >
+                Usar video de prueba (10s)
+              </Button>
+            </Box>
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <TextField
-                label="Video YouTube (URL o ID de 11 caracteres)"
+                label="Video YouTube (watch, youtu.be, shorts, ID) o local MP4/WebM"
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value)}
                 sx={{ flex: 1, minWidth: 240 }}
-                placeholder="https://www.youtube.com/watch?v=..."
+                placeholder="https://www.youtube.com/watch?v=... o /videos/demo-practica-10s.mp4"
+                helperText={
+                  parsedVid.kind === 'youtube'
+                    ? `✅ YouTube válido (ID: ${parsedVid.videoId})`
+                    : parsedVid.kind === 'local'
+                      ? `✅ Video local/MP4 válido (${parsedVid.src})`
+                      : videoUrl.trim()
+                        ? '⚠️ Formato no reconocido. Usa YouTube, ID de 11 caracteres o /videos/*.mp4.'
+                        : 'Deja vacío si esta lección no requiere video.'
+                }
               />
               <TextField
                 label="Duración video"
@@ -481,6 +516,17 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
                 placeholder="04:30"
               />
             </Box>
+            {parsedVid.kind === 'youtube' && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                <Box
+                  component="img"
+                  src={getYouTubeThumbnailUrl(parsedVid.videoId)}
+                  alt="Vista previa YouTube"
+                  sx={{ width: 140, height: 78, borderRadius: 2, objectFit: 'cover', border: '1px solid', borderColor: 'divider' }}
+                />
+                <Chip size="small" color="success" label={`Miniatura YouTube verificada · ${parsedVid.videoId}`} sx={{ fontWeight: 700 }} />
+              </Box>
+            )}
             <TextField
               label="Guía PDF (URL HTTPS)"
               value={guidePdfUrl}
@@ -562,7 +608,8 @@ export const AdminLessonManagerModal: React.FC<AdminLessonManagerModalProps> = (
               ))
             )}
           </Box>
-        )}
+          );
+        })()}
 
         {modalTab === 'lab' && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
